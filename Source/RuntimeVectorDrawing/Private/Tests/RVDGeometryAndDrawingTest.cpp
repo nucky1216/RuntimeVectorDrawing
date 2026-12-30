@@ -1,0 +1,370 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#include "Misc/AutomationTest.h"
+#include "Engine/World.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInterface.h"
+#include "RVDDrawingSubsystem.h"
+#include "RVDGeometryBuilder.h"
+#include "RVDPOIActor.h"
+#include "RVDPrimitivesComponent.h"
+#include "RVDVectorShapeActor.h"
+
+#if WITH_DEV_AUTOMATION_TESTS
+
+namespace RVDTestHelpers
+{
+	static double Cross2D(const FVector2d& A, const FVector2d& B, const FVector2d& C)
+	{
+		return (B.X - A.X) * (C.Y - A.Y) - (B.Y - A.Y) * (C.X - A.X);
+	}
+
+	static bool IsPointStrictlyInsideTriangle2D(
+		const FVector2d& P,
+		const FVector2d& A,
+		const FVector2d& B,
+		const FVector2d& C,
+		const double Eps = 1e-2)
+	{
+		const double C1 = Cross2D(A, B, P);
+		const double C2 = Cross2D(B, C, P);
+		const double C3 = Cross2D(C, A, P);
+		return ((C1 > Eps) && (C2 > Eps) && (C3 > Eps)) || ((C1 < -Eps) && (C2 < -Eps) && (C3 < -Eps));
+	}
+
+	static bool VerifyTopSurface2DFoldFree(
+		FAutomationTestBase& Test,
+		const FRVDMeshData& MeshData,
+		const TCHAR* CaseLabel,
+		const int32 TopTriLimit = INDEX_NONE)
+	{
+		if (!Test.TestTrue(FString::Printf(TEXT("[%s] 网格构建必须有效"), CaseLabel), MeshData.IsValidMesh()))
+		{
+			return false;
+		}
+
+		const int32 NumTris = (TopTriLimit > 0) ? FMath::Min(TopTriLimit, MeshData.GetTriangleCount()) : MeshData.GetTriangleCount();
+		int32 FlippedCount = 0;
+		for (int32 t = 0; t < NumTris; ++t)
+		{
+			const FVector& A = MeshData.Vertices[MeshData.Triangles[t * 3 + 0]];
+			const FVector& B = MeshData.Vertices[MeshData.Triangles[t * 3 + 1]];
+			const FVector& C = MeshData.Vertices[MeshData.Triangles[t * 3 + 2]];
+			if (Cross2D(FVector2d(A.X, A.Y), FVector2d(B.X, B.Y), FVector2d(C.X, C.Y)) >= 0.0)
+			{
+				++FlippedCount;
+			}
+		}
+		Test.TestEqual(FString::Printf(TEXT("[%s] 顶面不得存在翻转三角形"), CaseLabel), FlippedCount, 0);
+
+		const double AreaRelErr = (MeshData.ExpectedNetAreaCm2 > 1.0)
+			? FMath::Abs(MeshData.TriangulatedAreaCm2 - MeshData.ExpectedNetAreaCm2) / MeshData.ExpectedNetAreaCm2
+			: 0.0;
+		Test.TestTrue(
+			FString::Printf(TEXT("[%s] 面积守恒校验(三角面积=%.1f vs 净多边形=%.1f, 误差=%.3f%% < 1%%)"),
+				CaseLabel, MeshData.TriangulatedAreaCm2, MeshData.ExpectedNetAreaCm2, AreaRelErr * 100.0),
+			AreaRelErr < 0.01);
+
+		int32 OverlapCount = 0;
+		for (int32 i = 0; i < NumTris; ++i)
+		{
+			const FVector& A = MeshData.Vertices[MeshData.Triangles[i * 3 + 0]];
+			const FVector& B = MeshData.Vertices[MeshData.Triangles[i * 3 + 1]];
+			const FVector& C = MeshData.Vertices[MeshData.Triangles[i * 3 + 2]];
+			const FVector2d Centroid((A.X + B.X + C.X) / 3.0, (A.Y + B.Y + C.Y) / 3.0);
+			for (int32 j = 0; j < NumTris; ++j)
+			{
+				if (i == j) continue;
+				const FVector& UA = MeshData.Vertices[MeshData.Triangles[j * 3 + 0]];
+				const FVector& UB = MeshData.Vertices[MeshData.Triangles[j * 3 + 1]];
+				const FVector& UC = MeshData.Vertices[MeshData.Triangles[j * 3 + 2]];
+				if (IsPointStrictlyInsideTriangle2D(Centroid, FVector2d(UA.X, UA.Y), FVector2d(UB.X, UB.Y), FVector2d(UC.X, UC.Y)))
+				{
+					++OverlapCount;
+					break;
+				}
+			}
+		}
+		Test.TestEqual(FString::Printf(TEXT("[%s] 任意三角形重心不得落入其他三角形内部(0重叠穿模)"), CaseLabel), OverlapCount, 0);
+		return (FlippedCount == 0) && (AreaRelErr < 0.01) && (OverlapCount == 0);
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDRibbonFoldFreeTest,
+	"RuntimeVectorDrawing.Geometry.RibbonFoldFreeHairpinAndSelfIntersect",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDRibbonFoldFreeTest::RunTest(const FString& Parameters)
+{
+	using namespace RVDTestHelpers;
+
+	// 1. 30° 超宽发卡弯（800cm 宽）
+	{
+		const TArray<FVector> Hairpin = { FVector(0, 0, 0), FVector(700, 0, 0), FVector(100, 340, 0) };
+		FRVDRibbonStyle Style;
+		Style.WidthCm = 800.0f;
+		Style.bEnableEndArrowHead = true;
+
+		FRVDMeshData Mesh;
+		TestTrue(TEXT("超宽发卡弯条带构建应成功"), FRVDGeometryBuilder::BuildRibbonMesh(Hairpin, Style, Mesh));
+		VerifyTopSurface2DFoldFree(*this, Mesh, TEXT("RVD超宽发卡弯"));
+	}
+
+	// 2. 全局自交环（自动识别内孔）
+	{
+		const TArray<FVector> Loop = {
+			FVector(0, 0, 0), FVector(1200, 0, 0), FVector(1200, 1200, 0),
+			FVector(0, 1200, 0), FVector(0, -300, 0)
+		};
+		FRVDRibbonStyle Style;
+		Style.WidthCm = 240.0f;
+		Style.bEnableEndArrowHead = false;
+
+		FRVDMeshData Mesh;
+		TestTrue(TEXT("全局自交闭环构建应成功"), FRVDGeometryBuilder::BuildRibbonMesh(Loop, Style, Mesh));
+		TestTrue(TEXT("应识别出内部孔洞"), Mesh.OutputHoleCount >= 1);
+		VerifyTopSurface2DFoldFree(*this, Mesh, TEXT("RVD全局自交环"));
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDPipeFilletAndBishopFrameTest,
+	"RuntimeVectorDrawing.Geometry.PipeFilletAndBishopFrameOutwardNormals",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDPipeFilletAndBishopFrameTest::RunTest(const FString& Parameters)
+{
+	// 包含 90° 水平转角 + 90° 垂直爬升（考验 Bishop Parallel Transport 绝不发生万向锁翻转拧麻花）
+	const TArray<FVector> PipePts = {
+		FVector(0.0, 0.0, 0.0),
+		FVector(800.0, 0.0, 0.0),
+		FVector(800.0, 800.0, 0.0),
+		FVector(800.0, 800.0, 800.0),
+		FVector(1500.0, 800.0, 800.0)
+	};
+
+	FRVDPipeStyle Style;
+	Style.RadiusCm = 60.0f;
+	Style.RadialSegments = 16;
+	Style.CornerArcSegments = 6;
+	Style.bCapEnds = true;
+	Style.HeightOffsetCm = 60.0f;
+
+	FRVDMeshData Mesh;
+	TestTrue(TEXT("3D 垂直爬升弯管构建应成功"), FRVDGeometryBuilder::BuildPipeMesh(PipePts, Style, Mesh));
+	TestTrue(TEXT("拐角自适应倒角应平滑增加环数"), Mesh.ProcessedPointCount > PipePts.Num());
+	TestTrue(TEXT("管道总长应大于 2000cm"), Mesh.PerimeterOrLengthCm > 2000.0);
+
+	// 逐三角形校验 UE 左手系正面朝外绕序：Cross(V2 - V0, V1 - V0) 与顶点外法线点积必须严格 > 0
+	const int32 NumTris = Mesh.GetTriangleCount();
+	int32 InwardFacingTris = 0;
+	for (int32 t = 0; t < NumTris; ++t)
+	{
+		const int32 I0 = Mesh.Triangles[t * 3 + 0];
+		const int32 I1 = Mesh.Triangles[t * 3 + 1];
+		const int32 I2 = Mesh.Triangles[t * 3 + 2];
+		const FVector& V0 = Mesh.Vertices[I0];
+		const FVector& V1 = Mesh.Vertices[I1];
+		const FVector& V2 = Mesh.Vertices[I2];
+
+		const FVector FaceFrontNormal = FVector::CrossProduct(V2 - V0, V1 - V0);
+		const FVector AvgVertNormal = (Mesh.Normals[I0] + Mesh.Normals[I1] + Mesh.Normals[I2]).GetSafeNormal();
+		if (FVector::DotProduct(FaceFrontNormal, AvgVertNormal) <= 0.0)
+		{
+			++InwardFacingTris;
+		}
+	}
+	TestEqual(TEXT("所有管壁与端帽三角形必须严格朝外(0内翻穿模面)"), InwardFacingTris, 0);
+
+	bool bAllUVFinite = true;
+	for (const FVector2D& UV : Mesh.UVs)
+	{
+		if (!FMath::IsFinite(UV.X) || !FMath::IsFinite(UV.Y))
+		{
+			bAllUVFinite = false;
+			break;
+		}
+	}
+	TestTrue(TEXT("管道全部 UV 必须有限无 NaN"), bAllUVFinite);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDPolygonSelfIntersectAndConcaveTest,
+	"RuntimeVectorDrawing.Geometry.PolygonSelfIntersectBowtieAndConcave",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDPolygonSelfIntersectAndConcaveTest::RunTest(const FString& Parameters)
+{
+	using namespace RVDTestHelpers;
+
+	// 1. 凹 L 形多边形（理论面积 = 1000*1000 - 500*500 = 750000 cm² = 75 m²）
+	{
+		const TArray<FVector> ConcaveL = {
+			FVector(0, 0, 0),
+			FVector(1000, 0, 0),
+			FVector(1000, 500, 0),
+			FVector(500, 500, 0),
+			FVector(500, 1000, 0),
+			FVector(0, 1000, 0)
+		};
+
+		FRVDPolygonStyle Style;
+		Style.bDrawOutline = true;
+		Style.OutlineWidthCm = 30.0f;
+
+		FRVDMeshData FillMesh;
+		FRVDMeshData OutlineMesh;
+		TestTrue(TEXT("凹 L 形多边形及边框应构建成功"), FRVDGeometryBuilder::BuildPolygonMesh(ConcaveL, Style, FillMesh, &OutlineMesh));
+		VerifyTopSurface2DFoldFree(*this, FillMesh, TEXT("凹L形多边形填充"));
+		VerifyTopSurface2DFoldFree(*this, OutlineMesh, TEXT("凹L形多边形边框"));
+
+		const double ExpectedAreaCm2 = 750000.0;
+		const double RelErr = FMath::Abs(FillMesh.ExpectedNetAreaCm2 - ExpectedAreaCm2) / ExpectedAreaCm2;
+		TestTrue(FString::Printf(TEXT("凹L形面积(%.1f)应精准等于 750000cm²(误差=%.3f%%)"), FillMesh.ExpectedNetAreaCm2, RelErr * 100.0), RelErr < 0.01);
+	}
+
+	// 2. 交叉蝴蝶结自交多边形（模拟玩家鼠标画交叉边）
+	{
+		const TArray<FVector> Bowtie = {
+			FVector(0, 0, 0),
+			FVector(1000, 0, 0),
+			FVector(0, 1000, 0),
+			FVector(1000, 1000, 0)
+		};
+
+		FRVDPolygonStyle Style;
+		Style.bDrawOutline = true;
+		Style.OutlineWidthCm = 24.0f;
+
+		FRVDMeshData FillMesh;
+		FRVDMeshData OutlineMesh;
+		TestTrue(TEXT("自交蝴蝶结多边形经 Clipper2 净化后应构建成功"), FRVDGeometryBuilder::BuildPolygonMesh(Bowtie, Style, FillMesh, &OutlineMesh));
+		VerifyTopSurface2DFoldFree(*this, FillMesh, TEXT("自交蝴蝶结多边形"));
+		TestTrue(TEXT("蝴蝶结外边框应有效生成"), OutlineMesh.IsValidMesh());
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDDrawingSubsystemLifecycleTest,
+	"RuntimeVectorDrawing.Runtime.DrawingSubsystemSessionLifecycle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDDrawingSubsystemLifecycleTest::RunTest(const FString& Parameters)
+{
+	UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false, FName(TEXT("RVDTestWorld")));
+	if (!TestNotNull(TEXT("应成功创建独立测试 World"), TestWorld))
+	{
+		return false;
+	}
+
+	FWorldContext& WorldContext = GEngine->CreateNewWorldContext(EWorldType::Game);
+	WorldContext.SetCurrentWorld(TestWorld);
+
+	URVDDrawingSubsystem* Sub = TestWorld->GetSubsystem<URVDDrawingSubsystem>();
+	if (TestNotNull(TEXT("应获取到 URVDDrawingSubsystem"), Sub))
+	{
+		// 关闭内置 Slate 鼠标拦截，改为纯 API 确定性驱动状态机
+		FRVDDrawInteractionConfig Cfg = Sub->GetInteractionConfig();
+		Cfg.bEnableBuiltInMouseInput = false;
+		Sub->SetInteractionConfig(Cfg);
+
+		TestFalse(TEXT("空闲指针模式下 IsTickable() 必须为 false（零空转）"), Sub->IsTickable());
+
+		// 1) POI 模式落点
+		Sub->SetDrawToolMode(ERVDDrawToolMode::POI);
+		TestTrue(TEXT("活跃绘制模式下 IsTickable() 应为 true"), Sub->IsTickable());
+		TestTrue(TEXT("POI 模式单击应立即落地创建 POI"), Sub->AddDrawPoint(FVector(100, 200, 0)));
+		TestEqual(TEXT("图元总数应为 1"), Sub->GetDrawnItemCount(), 1);
+
+		// 2) 条带线模式：落 3 点 -> 撤销 1 点 -> 补 1 点 -> 提交
+		Sub->SetDrawToolMode(ERVDDrawToolMode::Ribbon);
+		TestTrue(TEXT("条带第 1 点"), Sub->AddDrawPoint(FVector(0, 0, 0)));
+		TestTrue(TEXT("条带第 2 点"), Sub->AddDrawPoint(FVector(500, 0, 0)));
+		TestTrue(TEXT("条带第 3 点"), Sub->AddDrawPoint(FVector(500, 500, 0)));
+		TestEqual(TEXT("当前草稿点数应为 3"), Sub->GetPendingPointCount(), 3);
+		TestTrue(TEXT("撤销最后一点应成功"), Sub->UndoLastPoint());
+		TestEqual(TEXT("撤销后草稿点数应为 2"), Sub->GetPendingPointCount(), 2);
+		TestTrue(TEXT("重新补第 3 点"), Sub->AddDrawPoint(FVector(500, 600, 0)));
+
+		FGuid RibbonId;
+		TestTrue(TEXT("提交条带线应成功"), Sub->CommitCurrentDrawing(RibbonId));
+		TestTrue(TEXT("返回的条带线 ID 应有效"), RibbonId.IsValid());
+		TestEqual(TEXT("图元总数应为 2"), Sub->GetDrawnItemCount(), 2);
+
+		// 3) 3D 管道模式
+		Sub->SetDrawToolMode(ERVDDrawToolMode::Pipe);
+		Sub->AddDrawPoint(FVector(0, 0, 100));
+		Sub->AddDrawPoint(FVector(400, 0, 100));
+		Sub->AddDrawPoint(FVector(400, 400, 300));
+		FGuid PipeId;
+		TestTrue(TEXT("提交 3D 管道应成功"), Sub->CommitCurrentDrawing(PipeId));
+		TestTrue(TEXT("返回的管道 ID 应有效"), PipeId.IsValid());
+
+		// 4) 多边形面模式
+		Sub->SetDrawToolMode(ERVDDrawToolMode::Polygon);
+		Sub->AddDrawPoint(FVector(0, 0, 0));
+		Sub->AddDrawPoint(FVector(600, 0, 0));
+		Sub->AddDrawPoint(FVector(600, 600, 0));
+		Sub->AddDrawPoint(FVector(0, 600, 0));
+		FGuid PolyId;
+		TestTrue(TEXT("提交多边形面应成功"), Sub->CommitCurrentDrawing(PolyId));
+		TestTrue(TEXT("返回的多边形 ID 应有效"), PolyId.IsValid());
+		TestEqual(TEXT("图元总数应为 4"), Sub->GetDrawnItemCount(), 4);
+
+		// 5) 单个删除 + 全量清空 + 退出绘制模式恢复零 Tick
+		TestTrue(TEXT("移除单条条带线应成功"), Sub->RemoveDrawnItem(RibbonId));
+		TestEqual(TEXT("移除后图元总数应为 3"), Sub->GetDrawnItemCount(), 3);
+		Sub->ClearAllDrawnItems();
+		TestEqual(TEXT("清空后图元总数应为 0"), Sub->GetDrawnItemCount(), 0);
+
+		Sub->SetDrawToolMode(ERVDDrawToolMode::None);
+		TestFalse(TEXT("退出绘制模式后 IsTickable() 必须恢复 false"), Sub->IsTickable());
+	}
+
+	TestWorld->DestroyWorld(false);
+	GEngine->DestroyWorldContext(TestWorld);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDBuiltInMaterialsCheckTest,
+	"RuntimeVectorDrawing.Assets.BuiltInPathTracerStyleMaterialsValid",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
+{
+	const TCHAR* ExpectedPaths[5] = {
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing")
+	};
+
+	for (const TCHAR* Path : ExpectedPaths)
+	{
+		UMaterial* Mat = LoadObject<UMaterial>(nullptr, Path);
+		if (TestNotNull(FString::Printf(TEXT("内置插件材质应存在且可加载: %s"), Path), Mat))
+		{
+			TestEqual(FString::Printf(TEXT("材质 %s 应为 BLEND_Translucent"), Path), static_cast<int32>(Mat->BlendMode), static_cast<int32>(BLEND_Translucent));
+			TestEqual(FString::Printf(TEXT("材质 %s 应为 MTP_AfterDOF 防 TSR 闪烁"), Path), static_cast<int32>(Mat->TranslucencyPass.GetValue()), static_cast<int32>(MTP_AfterDOF));
+			if (FCString::Strstr(Path, TEXT("RibbonFlow")) != nullptr)
+			{
+				TestTrue(TEXT("条带材质应启用原生 TwoSided 替代双层共面几何体"), static_cast<bool>(Mat->TwoSided));
+			}
+			if (FCString::Strstr(Path, TEXT("ThroughWall")) != nullptr)
+			{
+				TestTrue(TEXT("ThroughWall 材质必须启用 bDisableDepthTest"), static_cast<bool>(Mat->bDisableDepthTest));
+			}
+		}
+	}
+	return true;
+}
+
+#endif // WITH_DEV_AUTOMATION_TESTS

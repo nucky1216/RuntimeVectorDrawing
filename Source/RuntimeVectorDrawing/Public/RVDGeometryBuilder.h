@@ -1,0 +1,66 @@
+// Copyright Epic Games, Inc. All Rights Reserved.
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/SplineComponent.h"
+#include "RVDTypes.h"
+
+/**
+ * 通用纯几何构建核心（零 World / Actor / 业务插件耦合，完全线程安全，支持编辑期、运行期与自动化测试）：
+ * 1. 无折叠宽条带线（BuildRibbonMesh）：基于 UE 5.3 Clipper2 扫描线偏移 + 箭头布尔并集 + 约束 Delaunay 三角化（CDT）；
+ * 2. 无扭转防穿模 3D 管道线（BuildPipeMesh）：拐角自适应 3D 倒圆角（Fillet） + Bishop 平行传输标架 + 端帽封闭；
+ * 3. 无自交多边形面（BuildPolygonMesh）：Clipper2 非零绕数自交净化 + 约束 Delaunay 三角化 + 面积/周长量测 + 可选无折叠边框。
+ */
+class RUNTIMEVECTORDRAWING_API FRVDGeometryBuilder
+{
+public:
+	/** 从 USplineComponent 按步长与原始控制点合并采样出 3D 折线点集（保留所有尖角控制点） */
+	static void SampleSplinePoints(
+		const USplineComponent* SplineComp,
+		float SampleStepCm,
+		TArray<FVector>& OutPoints,
+		ESplineCoordinateSpace::Type CoordinateSpace = ESplineCoordinateSpace::World);
+
+	/** 对 3D 折线执行连续重合点清理 + Ramer-Douglas-Peucker（RDP）抽稀 */
+	static void SimplifyPolylineRDP(
+		TConstArrayView<FVector> InputPoints,
+		float ToleranceCm,
+		TArray<FVector>& OutSimplified,
+		bool bKeepClosedLoop = false);
+
+	/** 生成平滑 3D 二次贝塞尔拱形弧线控制点 */
+	static void BuildArcControlPoints(
+		const FVector& StartPos,
+		const FVector& EndPos,
+		float PeakHeightCm,
+		int32 Segments,
+		TArray<FVector>& OutPoints);
+
+	/** 对 3D 折线的所有锐角拐点执行自适应圆弧倒角（Fillet），防止宽管道在急弯处内侧自交折叠 */
+	static void BuildFilletedPolyline3D(
+		TConstArrayView<FVector> InputPoints,
+		float DesiredFilletRadiusCm,
+		int32 CornerArcSegments,
+		bool bClosedLoop,
+		TArray<FVector>& OutFilletedPoints);
+
+	/** 1) 构建无折叠宽条带线网格（方案 1：Clipper2 + CDT） */
+	static bool BuildRibbonMesh(
+		TConstArrayView<FVector> ControlPoints,
+		const FRVDRibbonStyle& Style,
+		FRVDMeshData& OutMeshData);
+
+	/** 2) 构建防扭转、拐角平滑无穿模的 3D 管道线网格 */
+	static bool BuildPipeMesh(
+		TConstArrayView<FVector> ControlPoints,
+		const FRVDPipeStyle& Style,
+		FRVDMeshData& OutMeshData);
+
+	/** 3) 构建无自交多边形面网格（自动处理凹多边形与交叉自交边），可选同步输出闭合无折叠边框网格 */
+	static bool BuildPolygonMesh(
+		TConstArrayView<FVector> BoundaryPoints,
+		const FRVDPolygonStyle& Style,
+		FRVDMeshData& OutFillMeshData,
+		FRVDMeshData* OutOptionalOutlineMeshData = nullptr);
+};
