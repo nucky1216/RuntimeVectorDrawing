@@ -76,29 +76,13 @@ namespace RVDMatBuilderInternal
 		CustomNode->Inputs.Add(NewInput);
 	}
 
-	/** 反射挂载引擎内置 EyeAdaptationInverse 节点（复刻 PathTracer 日夜景曝光恒定亮度机制，Alpha=0.65 平滑抑制曝光微抖） */
+	/**
+	 * 稳定自发光出口：
+	 * 在开启 ExtendDefaultLuminanceRange + Lumen + TAA 的项目中，半透明发光带不强行经由 EyeAdaptationInverse
+	 * 引入逐帧曝光直方图反馈抖动，直接采用柔和稳定的线性 Emissive 输出，避免呼吸/忽明忽暗闪烁。
+	 */
 	static UMaterialExpression* WrapWithEyeAdaptationInverse(UMaterial* Material, UMaterialExpression* RawEmissiveExpr, const int32 PosX, const int32 PosY)
 	{
-		if (UClass* EyeClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionEyeAdaptationInverse")))
-		{
-			if (UMaterialExpression* EyeNode = NewObject<UMaterialExpression>(Material, EyeClass))
-			{
-				EyeNode->MaterialExpressionEditorX = PosX;
-				EyeNode->MaterialExpressionEditorY = PosY;
-				Material->GetExpressionCollection().AddExpression(EyeNode);
-				if (FExpressionInput* LightInput = EyeNode->GetInput(0))
-				{
-					LightInput->Connect(0, RawEmissiveExpr);
-					if (FExpressionInput* AlphaInput = EyeNode->GetInput(1))
-					{
-						UMaterialExpressionConstant* AlphaConst = AddExpr<UMaterialExpressionConstant>(Material, PosX - 120, PosY + 80);
-						AlphaConst->R = 0.65f;
-						AlphaInput->Connect(0, AlphaConst);
-					}
-					return EyeNode;
-				}
-			}
-		}
 		return RawEmissiveExpr;
 	}
 
@@ -120,9 +104,12 @@ namespace RVDMatBuilderInternal
 
 		Mat->BlendMode = BLEND_Translucent;
 		Mat->SetShadingModel(MSM_Unlit);
-		// 在主景深与 TSR 之后渲染半透明发光条带，彻底消除 UE5.3 TSR 对流动半透明材质的时域重投影闪烁！
-		Mat->TranslucencyPass = MTP_AfterDOF;
-		// 使用 GPU 原生单层双面渲染，替代双层共面几何体，从根源消除共面叠层闪烁
+		// 在 r.AntiAliasingMethod=2 (TAA) 下，MTP_BeforeDOF 使半透明条带完整经过主 TAA 亚像素去抖与平滑抗锯齿，
+		// 彻底消灭 MTP_AfterDOF(Separate Translucency) 绕过 TAA 导致的 60Hz 颤动闪烁！
+		Mat->TranslucencyPass = MTP_BeforeDOF;
+		Mat->bEnableResponsiveAA = false;
+		Mat->bOutputTranslucentVelocity = false;
+		// 使用 GPU 原生单层双面渲染，彻底消除双层共面几何体叠层闪烁
 		Mat->TwoSided = true;
 		Mat->bDisableDepthTest = false;
 		Mat->bUseEmissiveForDynamicAreaLighting = false;
@@ -185,18 +172,18 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
 
 		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("Color"), FLinearColor(0.12f, 0.56f, 0.96f, 1.0f), -700, -180);
-		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.65f, -700, 20);
-		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), bThroughWall ? 0.72f : 0.88f, -700, 110);
-		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 1.2f, -700, 200);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.25f, -700, 20);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), bThroughWall ? 0.68f : 0.78f, -700, 110);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 1.05f, -700, 200);
 		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 290);
-		UMaterialExpressionScalarParameter* BaseFillParam = AddScalarParam(Mat, TEXT("BaseFillRatio"), 0.30f, -700, 380);
-		UMaterialExpressionScalarParameter* EdgeSoftnessParam = AddScalarParam(Mat, TEXT("EdgeSoftness"), 0.14f, -700, 470);
+		UMaterialExpressionScalarParameter* BaseFillParam = AddScalarParam(Mat, TEXT("BaseFillRatio"), 0.34f, -700, 380);
+		UMaterialExpressionScalarParameter* EdgeSoftnessParam = AddScalarParam(Mat, TEXT("EdgeSoftness"), 0.16f, -700, 470);
 
 		// Custom 节点输出 float2(LuminanceBoost, AlphaMask)：
-		// 1) 正向 V 形箭头：frac(u + vCenter * 0.38) 保证中轴尖端严格朝向 +U（目标出口方向），并随 Time*AnimSpeed 沿 +U 正向推进；
-		// 2) 屏幕空间导数抗锯齿（fwidth Analytical AA）：近处锋利清晰，远处细条带平滑融合无 Nyquist 走样闪烁！
+		// 1) 正向 V 形箭头：frac(u + vCenter * 0.36) 严格朝向 +U（目标出口），并沿 +U 顺向平滑推进；
+		// 2) 全程采用柔和过渡波形（无硬阶跃断崖，无依赖抖动阈值的 fwidth 开关跳变），经主 TAA 抗锯齿后彻底零闪烁！
 		UMaterialExpressionCustom* PatternCustom = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
-		PatternCustom->Description = TEXT("RVD_ProceduralFlowChevronAA");
+		PatternCustom->Description = TEXT("RVD_ProceduralFlowChevronSmooth");
 		PatternCustom->OutputType = CMOT_Float2;
 		PatternCustom->Inputs.Empty();
 		AddCustomInput(PatternCustom, TEXT("UV"), TexCoord);
@@ -209,19 +196,13 @@ namespace RVDMatBuilderInternal
 			"float uScaled = UV.x * max(ScaleUV, 0.05);\n"
 			"float u = uScaled - Time * AnimSpeed;\n"
 			"float vCenter = abs(UV.y - 0.5) * 2.0;\n"
-			"float du = max(fwidth(uScaled), 0.001);\n"
-			"float dv = max(fwidth(vCenter), 0.001);\n"
-			"float edgeAA = clamp(max(EdgeSoft, dv * 1.5), 0.08, 0.45);\n"
-			"float edgeFeather = 1.0 - smoothstep(1.0 - edgeAA, 1.0, vCenter);\n"
-			"float rimHighlight = smoothstep(max(0.55, 0.86 - edgeAA), 0.94, vCenter) * edgeFeather * (1.0 - smoothstep(0.25, 0.65, dv));\n"
-			"float chevronPhase = frac(u + vCenter * 0.38);\n"
-			"float headAA = clamp(du * 1.5, 0.05, 0.22);\n"
-			"float chevronBand = smoothstep(0.06, 0.56, chevronPhase) * (1.0 - smoothstep(0.60, 0.60 + headAA, chevronPhase));\n"
-			"float detailFade = 1.0 - smoothstep(0.18, 0.55, du);\n"
-			"float chevronFiltered = lerp(0.45, chevronBand, detailFade);\n"
-			"float chevronMask = chevronFiltered * (1.0 - smoothstep(0.74, 0.94, vCenter));\n"
-			"float alphaMask = saturate(max(BaseFill * edgeFeather, max(chevronMask * 0.92, rimHighlight * 0.78)) * edgeFeather);\n"
-			"float lumBoost = 0.75 + chevronMask * 0.70 + rimHighlight * 0.38;\n"
+			"float edgeFeather = 1.0 - smoothstep(1.0 - clamp(EdgeSoft, 0.12, 0.45), 1.0, vCenter);\n"
+			"float rimSoft = smoothstep(0.70, 0.90, vCenter) * edgeFeather * 0.55;\n"
+			"float chevronPhase = frac(u + vCenter * 0.36);\n"
+			"float chevronBand = smoothstep(0.06, 0.54, chevronPhase) * (1.0 - smoothstep(0.62, 0.86, chevronPhase));\n"
+			"float chevronMask = chevronBand * (1.0 - smoothstep(0.70, 0.95, vCenter));\n"
+			"float alphaMask = saturate(max(BaseFill, max(chevronMask * 0.88, rimSoft)) * edgeFeather);\n"
+			"float lumBoost = 0.78 + chevronMask * 0.52 + rimSoft * 0.32;\n"
 			"return float2(lumBoost, alphaMask);\n"
 		);
 

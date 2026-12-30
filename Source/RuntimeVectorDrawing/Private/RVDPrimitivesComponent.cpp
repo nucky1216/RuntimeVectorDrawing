@@ -130,6 +130,12 @@ UProceduralMeshComponent* URVDVectorMeshComponent::EnsureMeshComponent()
 	NewProc->SetCastShadow(false);
 	NewProc->bUseComplexAsSimpleCollision = false;
 	NewProc->bReceivesDecals = false;
+	// 禁止动态自发光矢量条带参与 Lumen GI/DistanceField/硬件光追追踪，根除光追间接光与反射噪点闪烁
+	NewProc->bAffectDynamicIndirectLighting = false;
+	NewProc->bAffectDistanceFieldLighting = false;
+	NewProc->bVisibleInRayTracing = false;
+	NewProc->bVisibleInRealTimeSkyCaptures = false;
+	NewProc->SetBoundsScale(4.0f);
 
 	if (IsRegistered())
 	{

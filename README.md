@@ -211,15 +211,15 @@ flowchart TD
 
 ## 5. 内置材质体系与自定义换肤
 
-插件在 `/RuntimeVectorDrawing/Materials/` 下内置了 **5 套零外部贴图依赖的程序化发光材质**（全套采用 `BLEND_Translucent + MSM_Unlit + MTP_AfterDOF + EyeAdaptationInverse` + **`fwidth` 屏幕空间导数抗锯齿**，在日景强光、夜景暗光以及 UE 5.3 TSR 下均保持稳定清晰不闪烁）：
+插件在 `/RuntimeVectorDrawing/Materials/` 下内置了 **5 套零外部贴图依赖的程序化发光材质**（全套采用 `BLEND_Translucent + MSM_Unlit + MTP_BeforeDOF` 进入主 TAA 亚像素去抖抗锯齿管线，配合组件侧禁用 Lumen GI / 光追追踪与柔和无陡崖波形，在日景强光、夜景暗光及 UE 5.3 TAA + Lumen 环境下均保持稳定清晰不闪烁）：
 
 | 内置资产路径 | 默认用途 | 关键渲染属性 | 可驱动动态参数 |
 | :--- | :--- | :--- | :--- |
-| `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow` | 条带线默认流光箭头 | `TwoSided = true`，`MTP_AfterDOF`，正向 `>>>` SDF 流光箭头 + 边缘柔化 + `fwidth` 远距抗锯齿 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV`、`BaseFillRatio`、`EdgeSoftness` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow` | 条带线默认流光箭头 | `TwoSided = true`，`MTP_BeforeDOF`（TAA 去抖），正向 `>>>` 柔和 SDF 流光箭头 + 边缘羽化 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV`、`BaseFillRatio`、`EdgeSoftness` |
 | `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall` | 透视穿墙条带线（`bThroughWall = true`） | 同上，额外开启 `bDisableDepthTest = true` 穿透遮挡物显示 | 同上 |
-| `/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy` | 3D 管道线默认材质 | `TwoSided = false`，`MTP_AfterDOF`，Fresnel 管壁立体轮廓光 + 沿管轴向流动脉冲环 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV` |
-| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone` | 多边形面半透填充 | `TwoSided = true`，`MTP_AfterDOF`，`fwidth` 抗锯齿科技细网格 + 柔和半透不遮路面 | `Color`、`EmissiveStrength`、`Opacity`、`GridDensity` |
-| `/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing` | POI 地面脉冲圆盘 | `TwoSided = true`，`MTP_AfterDOF`，纯 SDF 中心实点 + 固定内圈 + 双波周期扩散雷达环 | `Color`、`EmissiveStrength`、`Opacity`、`WaveSpeed` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy` | 3D 管道线默认材质 | `TwoSided = false`，`MTP_BeforeDOF`，Fresnel 管壁立体轮廓光 + 沿管轴向流动脉冲环 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone` | 多边形面半透填充 | `TwoSided = true`，`MTP_BeforeDOF`，`fwidth` 抗锯齿科技细网格 + 柔和半透不遮路面 | `Color`、`EmissiveStrength`、`Opacity`、`GridDensity` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing` | POI 地面脉冲圆盘 | `TwoSided = true`，`MTP_BeforeDOF`，纯 SDF 中心实点 + 固定内圈 + 双波周期扩散雷达环 | `Color`、`EmissiveStrength`、`Opacity`、`WaveSpeed` |
 
 ### 5.1 自定义替换材质与 UV 约定
 在任意 Style 结构体（`FRVDRibbonStyle::CustomMaterial`、`FRVDPipeStyle::CustomMaterial`、`FRVDPolygonStyle::FillMaterial`、`FRVDPOIStyle::CustomPulseRingMaterial`）或 `URVDVectorMeshComponent::DefaultMaterialOverride` 指定自定义材质即可覆盖默认外观：
@@ -272,7 +272,7 @@ flowchart TD
 2. **场景里某处没有地面碰撞体，鼠标画线打空怎么办？**
    - 默认开启了 `InteractionConfig.bFallbackToHorizontalPlane = true`，射线未命中碰撞体时会自动与水平参考面 `Z = FallbackPlaneZCm` 求交，保证在空白地图或高架间隙中依然可以顺畅落点。
 3. **贴地条带线或多边形面如何避免与地面贴花/路面标线发生 Z-Fighting 闪烁？**
-   - 推荐将 `HeightOffsetCm` 保持在 **`8 cm ~ 18 cm`**（高于路面标线 1~3cm 的偏置），若多条条带交叉叠放，可为不同 `SectionIndex` 错开 `2 cm ~ 4 cm` 的微小分层高度；同时保持 `bGenerateBottomFace = false`（使用内置材质原生的 GPU `TwoSided = true` 单层双面渲染）。
+   - 推荐将 `HeightOffsetCm` 保持在 **`3.5 cm ~ 6.0 cm`**（高于路面标线 `+0.8cm` 偏置，同时远低于汽车底盘 `15~22cm` 净空防止车底共面闪烁），若多条条带交叉叠放，可为不同 `SectionIndex` 错开 `0.8 cm ~ 1.5 cm` 的微小分层高度；同时保持 `bGenerateBottomFace = false`（使用内置材质原生的 GPU `TwoSided = true` 单层双面渲染）。
 4. **如何给 POI 换上项目自己的图标或自定义样式卡片？**
    - 仅换图标：直接配置 `FRVDPOIStyle::IconTexture`（软引用）与 `IconPixelSize`。
    - 完全定制标牌样式：新建 `UUserWidget`（推荐继承 `URVDPOIWidget` 并覆写皮肤），配置到 `FRVDPOIStyle::CustomWidgetClass` 即可。
