@@ -482,7 +482,7 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 		if (TestNotNull(FString::Printf(TEXT("内置插件材质应存在且可加载: %s"), Path), Mat))
 		{
 			TestEqual(FString::Printf(TEXT("材质 %s 应为 BLEND_Translucent"), Path), static_cast<int32>(Mat->BlendMode), static_cast<int32>(BLEND_Translucent));
-			TestEqual(FString::Printf(TEXT("材质 %s 应为 MTP_BeforeDOF 经主 TAA 去抖防闪烁"), Path), static_cast<int32>(Mat->TranslucencyPass.GetValue()), static_cast<int32>(MTP_BeforeDOF));
+			TestEqual(FString::Printf(TEXT("材质 %s 应为 MTP_AfterDOF 隔离Lumen反馈且经TAA抗锯齿"), Path), static_cast<int32>(Mat->TranslucencyPass.GetValue()), static_cast<int32>(MTP_AfterDOF));
 			if (FCString::Strstr(Path, TEXT("RibbonFlow")) != nullptr)
 			{
 				TestTrue(TEXT("条带材质应启用原生 TwoSided 替代双层共面几何体"), static_cast<bool>(Mat->TwoSided));

@@ -141,6 +141,7 @@ UProceduralMeshComponent* URVDVectorMeshComponent::EnsureMeshComponent()
 	NewProc->bAffectDistanceFieldLighting = false;
 	NewProc->bVisibleInRayTracing = false;
 	NewProc->bVisibleInRealTimeSkyCaptures = false;
+	NewProc->SetTranslucentSortPriority(10);
 	NewProc->SetBoundsScale(4.0f);
 
 	if (IsRegistered())

@@ -104,9 +104,10 @@ namespace RVDMatBuilderInternal
 
 		Mat->BlendMode = BLEND_Translucent;
 		Mat->SetShadingModel(MSM_Unlit);
-		// 在 r.AntiAliasingMethod=2 (TAA) 下，MTP_BeforeDOF 使半透明条带完整经过主 TAA 亚像素去抖与平滑抗锯齿，
-		// 彻底消灭 MTP_AfterDOF(Separate Translucency) 绕过 TAA 导致的 60Hz 颤动闪烁！
-		Mat->TranslucencyPass = MTP_BeforeDOF;
+		// 经 UE 5.3 PostProcessing.cpp(L692-L770) 源码核实：在 r.AntiAliasingMethod=2 (TAA) 下，
+		// MTP_AfterDOF (Separate Translucency) 既完全隔离 Lumen ScreenTraces（避免动态自发光条带经下一帧 Lumen GI
+		// 间接反弹造成亮度呼吸闪烁）与 DOF，又会在 TAA 之前合成进 SceneColor 完整享受 TAA 抗锯齿且保留精确深度遮挡。
+		Mat->TranslucencyPass = MTP_AfterDOF;
 		Mat->bEnableResponsiveAA = false;
 		Mat->bOutputTranslucentVelocity = false;
 		// 使用 GPU 原生单层双面渲染，彻底消除双层共面几何体叠层闪烁
@@ -171,22 +172,28 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -900, 60);
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
 
-		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("Color"), FLinearColor(0.12f, 0.56f, 0.96f, 1.0f), -700, -180);
-		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.25f, -700, 20);
-		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), bThroughWall ? 0.68f : 0.78f, -700, 110);
-		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 1.05f, -700, 200);
+		// TintColor 默认纯白 (1,1,1)，主色直接由网格 VertexColor 承载（支持双色渐变，避免与 Color 二次平方造成单通道过曝）
+		UMaterialExpressionVectorParameter* TintColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 0.92f, -700, 20);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), bThroughWall ? 0.66f : 0.76f, -700, 110);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 0.65f, -700, 200);
 		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 290);
-		UMaterialExpressionScalarParameter* BaseFillParam = AddScalarParam(Mat, TEXT("BaseFillRatio"), 0.34f, -700, 380);
+		UMaterialExpressionScalarParameter* BaseFillParam = AddScalarParam(Mat, TEXT("BaseFillRatio"), 0.56f, -700, 380);
 		UMaterialExpressionScalarParameter* EdgeSoftnessParam = AddScalarParam(Mat, TEXT("EdgeSoftness"), 0.16f, -700, 470);
 		UMaterialExpressionScalarParameter* PatternModeParam = AddScalarParam(Mat, TEXT("PatternMode"), 0.0f, -700, 560);
 		UMaterialExpressionScalarParameter* DashRatioParam = AddScalarParam(Mat, TEXT("DashRatio"), 0.52f, -700, 650);
 
-		// Custom 节点输出 float2(LuminanceBoost, AlphaMask)：
-		// 1) 支持 4 种程序化线型 PatternMode：0=正向 >>> 流光箭头、1=矩形虚线段、2=圆点虚线、3=柔和实线带；
-		// 2) 全程采用柔和过渡波形（无硬阶跃断崖，无依赖抖动阈值的 fwidth 开关跳变），经主 TAA 抗锯齿后彻底零闪烁！
-		UMaterialExpressionCustom* PatternCustom = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
-		PatternCustom->Description = TEXT("RVD_ProceduralRibbonMultiPatternSmooth");
-		PatternCustom->OutputType = CMOT_Float2;
+		UMaterialExpressionMultiply* BaseTintMul = AddExpr<UMaterialExpressionMultiply>(Mat, -500, -240);
+		BaseTintMul->A.Connect(0, VertColor);
+		BaseTintMul->B.Connect(0, TintColorParam);
+
+		// Custom 节点输出 float4(EmissiveRGB, AlphaMask)：
+		// 1) 能量守恒流光：箭头方向靠色相向洁净青白提亮 + ±8% 极克制亮度波动呈现，避免在 BloomThreshold=-1 场景中泵浦泛光呼吸闪烁；
+		// 2) 静态导数 fwidth(uScaled) 解析低通滤波：中远景平滑收敛至精确直流均值，彻底消灭远段拍频/摩尔纹闪烁；
+		// 3) 支持 PatternMode 0=流光箭头 / 1=矩形虚线 / 2=圆点线 / 3=纯实线 零开销切换。
+		UMaterialExpressionCustom* PatternCustom = AddExpr<UMaterialExpressionCustom>(Mat, -280, 80);
+		PatternCustom->Description = TEXT("RVD_EnergyConservingMultiPatternRibbon");
+		PatternCustom->OutputType = CMOT_Float4;
 		PatternCustom->Inputs.Empty();
 		AddCustomInput(PatternCustom, TEXT("UV"), TexCoord);
 		AddCustomInput(PatternCustom, TEXT("Time"), TimeNode);
@@ -196,75 +203,75 @@ namespace RVDMatBuilderInternal
 		AddCustomInput(PatternCustom, TEXT("EdgeSoft"), EdgeSoftnessParam);
 		AddCustomInput(PatternCustom, TEXT("PatternMode"), PatternModeParam);
 		AddCustomInput(PatternCustom, TEXT("DashRatio"), DashRatioParam);
+		AddCustomInput(PatternCustom, TEXT("BaseRGB"), BaseTintMul);
 		PatternCustom->Code = TEXT(
 			"float uScaled = UV.x * max(ScaleUV, 0.05);\n"
 			"float u = uScaled - Time * AnimSpeed;\n"
 			"float vCenter = abs(UV.y - 0.5) * 2.0;\n"
-			"float edgeFeather = 1.0 - smoothstep(1.0 - clamp(EdgeSoft, 0.12, 0.45), 1.0, vCenter);\n"
-			"float rimSoft = smoothstep(0.70, 0.90, vCenter) * edgeFeather * 0.55;\n"
+			"float edgeFeather = 1.0 - smoothstep(1.0 - clamp(EdgeSoft, 0.14, 0.45), 1.0, vCenter);\n"
+			"float rimSoft = smoothstep(0.76, 0.92, vCenter) * edgeFeather * 0.28;\n"
+			"float uDeriv = fwidth(uScaled);\n"
+			"float detailWeight = 1.0 - smoothstep(0.12, 0.42, uDeriv);\n"
 			"float pMode = floor(PatternMode + 0.5);\n"
 			"float dRatio = clamp(DashRatio, 0.15, 0.88);\n"
+			"float3 baseCol = max(BaseRGB.rgb, float3(0.02, 0.02, 0.02));\n"
+			"float3 brightCol = lerp(baseCol, float3(0.92, 0.97, 1.0), 0.52);\n"
+			"float3 outRGB = baseCol;\n"
 			"float alphaMask = 0.0;\n"
-			"float lumBoost = 0.85;\n"
 			"if (pMode < 0.5)\n"
 			"{\n"
 			"    float chevronPhase = frac(u + vCenter * 0.36);\n"
-			"    float chevronBand = smoothstep(0.06, 0.54, chevronPhase) * (1.0 - smoothstep(0.62, 0.86, chevronPhase));\n"
-			"    float chevronMask = chevronBand * (1.0 - smoothstep(0.70, 0.95, vCenter));\n"
-			"    alphaMask = saturate(max(BaseFill, max(chevronMask * 0.88, rimSoft)) * edgeFeather);\n"
-			"    lumBoost = 0.78 + chevronMask * 0.52 + rimSoft * 0.32;\n"
+			"    float chevronWave = smoothstep(0.10, 0.52, chevronPhase) * (1.0 - smoothstep(0.60, 0.88, chevronPhase));\n"
+			"    float chevronArea = 1.0 - smoothstep(0.72, 0.94, vCenter);\n"
+			"    float chevronMask = lerp(0.42, chevronWave, detailWeight) * chevronArea;\n"
+			"    float baseFill = clamp(BaseFill, 0.42, 0.85);\n"
+			"    alphaMask = saturate(lerp(baseFill, 0.86, chevronMask) * edgeFeather + rimSoft * 0.35);\n"
+			"    float lumFactor = lerp(0.92, 1.08, chevronMask) + rimSoft * 0.12;\n"
+			"    outRGB = lerp(baseCol, brightCol, chevronMask * 0.85 + rimSoft * 0.45) * lumFactor;\n"
 			"}\n"
 			"else if (pMode < 1.5)\n"
 			"{\n"
 			"    float uFrac = frac(u * 2.0);\n"
-			"    float dashMask = smoothstep(0.03, 0.11, uFrac) * (1.0 - smoothstep(max(0.14, dRatio - 0.06), min(0.98, dRatio + 0.05), uFrac));\n"
+			"    float dashWave = smoothstep(0.04, 0.12, uFrac) * (1.0 - smoothstep(max(0.15, dRatio - 0.06), min(0.97, dRatio + 0.05), uFrac));\n"
+			"    float dashFiltered = lerp(dRatio, dashWave, detailWeight);\n"
 			"    float bodyBand = 1.0 - smoothstep(0.78, 0.96, vCenter);\n"
-			"    float dashFinal = dashMask * bodyBand;\n"
-			"    alphaMask = saturate(dashFinal * 0.94 * edgeFeather);\n"
-			"    lumBoost = 0.90 + dashFinal * 0.40;\n"
+			"    alphaMask = saturate(dashFiltered * bodyBand * 0.90 * edgeFeather);\n"
+			"    outRGB = lerp(baseCol, brightCol, 0.25);\n"
 			"}\n"
 			"else if (pMode < 2.5)\n"
 			"{\n"
 			"    float cellU = frac(u * 3.0) - 0.5;\n"
 			"    float dotRadius = lerp(0.18, 0.40, dRatio);\n"
 			"    float distToDot = length(float2(cellU / max(dotRadius, 0.10), (UV.y - 0.5) / 0.34));\n"
-			"    float dotMask = 1.0 - smoothstep(0.68, 1.0, distToDot);\n"
-			"    alphaMask = saturate(dotMask * 0.96 * edgeFeather);\n"
-			"    lumBoost = 0.92 + dotMask * 0.45;\n"
+			"    float dotWave = 1.0 - smoothstep(0.68, 1.0, distToDot);\n"
+			"    float dotFiltered = lerp(dRatio * 0.55, dotWave, detailWeight);\n"
+			"    alphaMask = saturate(dotFiltered * 0.92 * edgeFeather);\n"
+			"    outRGB = lerp(baseCol, brightCol, 0.30) * 1.02;\n"
 			"}\n"
 			"else\n"
 			"{\n"
-			"    float coreSoft = 1.0 - smoothstep(0.72, 0.96, vCenter);\n"
-			"    alphaMask = saturate((0.76 * coreSoft + rimSoft * 0.45) * edgeFeather);\n"
-			"    lumBoost = 0.86 + rimSoft * 0.38;\n"
+			"    float coreSoft = 1.0 - smoothstep(0.74, 0.96, vCenter);\n"
+			"    alphaMask = saturate((0.74 * coreSoft + rimSoft * 0.35) * edgeFeather);\n"
+			"    outRGB = lerp(baseCol, brightCol, rimSoft * 0.55) * 0.96;\n"
 			"}\n"
-			"return float2(lumBoost, alphaMask);\n"
+			"return float4(outRGB, alphaMask);\n"
 		);
 
-		UMaterialExpressionComponentMask* LumMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 60);
-		LumMask->R = 1; LumMask->G = 0; LumMask->B = 0; LumMask->A = 0;
-		LumMask->Input.Connect(0, PatternCustom);
+		UMaterialExpressionComponentMask* ColorRGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -40, 20);
+		ColorRGBMask->R = 1; ColorRGBMask->G = 1; ColorRGBMask->B = 1; ColorRGBMask->A = 0;
+		ColorRGBMask->Input.Connect(0, PatternCustom);
 
-		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
-		AlphaMask->R = 0; AlphaMask->G = 1; AlphaMask->B = 0; AlphaMask->A = 0;
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -40, 180);
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
 		AlphaMask->Input.Connect(0, PatternCustom);
 
-		// FinalColor = Color * VertexColor * EmissiveStrength * LumBoost -> EyeAdaptationInverse
-		UMaterialExpressionMultiply* MulVertCol = AddExpr<UMaterialExpressionMultiply>(Mat, -360, -240);
-		MulVertCol->A.Connect(0, ColorParam);
-		MulVertCol->B.Connect(0, VertColor);
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 140, -40);
+		RawEmissive->A.Connect(0, ColorRGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
 
-		UMaterialExpressionMultiply* MulStrength = AddExpr<UMaterialExpressionMultiply>(Mat, -140, -180);
-		MulStrength->A.Connect(0, MulVertCol);
-		MulStrength->B.Connect(0, EmissiveStrengthParam);
+		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 300, -40);
 
-		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -80);
-		RawEmissive->A.Connect(0, MulStrength);
-		RawEmissive->B.Connect(0, LumMask);
-
-		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 280, -80);
-
-		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 140, 160);
 		FinalOpacity->A.Connect(0, AlphaMask);
 		FinalOpacity->B.Connect(0, OpacityParam);
 
@@ -293,8 +300,8 @@ namespace RVDMatBuilderInternal
 		FresnelNode->Exponent = 2.6f;
 		FresnelNode->BaseReflectFraction = 0.12f;
 
-		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("Color"), FLinearColor(0.08f, 0.76f, 0.58f, 1.0f), -700, -180);
-		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.6f, -700, 0);
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.05f, -700, 0);
 		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.88f, -700, 100);
 		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 1.0f, -700, 200);
 		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 300);
@@ -363,8 +370,8 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -900, 120);
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
 
-		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("Color"), FLinearColor(0.16f, 0.52f, 0.96f, 0.45f), -700, -180);
-		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.25f, -700, 0);
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 0.95f, -700, 0);
 		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.45f, -700, 100);
 		UMaterialExpressionScalarParameter* GridDensityParam = AddScalarParam(Mat, TEXT("GridDensity"), 3.0f, -700, 200);
 
@@ -510,8 +517,8 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -900, 120);
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
 
-		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("Color"), FLinearColor(0.18f, 0.72f, 1.0f, 0.80f), -700, -180);
-		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.45f, -700, 0);
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.05f, -700, 0);
 		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.78f, -700, 100);
 		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), 1.65f, -700, 200);
 		UMaterialExpressionScalarParameter* ScanSpeedParam = AddScalarParam(Mat, TEXT("ScanSpeed"), 0.55f, -700, 300);

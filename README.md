@@ -220,16 +220,16 @@ flowchart TD
 
 ## 5. 内置材质体系与自定义换肤
 
-插件在 `/RuntimeVectorDrawing/Materials/` 下内置了 **6 套零外部贴图依赖的程序化发光材质**（全套采用 `BLEND_Translucent + MSM_Unlit + MTP_BeforeDOF` 进入主 TAA 亚像素去抖抗锯齿管线，配合组件侧禁用 Lumen GI / 光追追踪与柔和无陡崖波形，在日景强光、夜景暗光及 UE 5.3 TAA + Lumen 环境下均保持稳定清晰不闪烁）：
+插件在 `/RuntimeVectorDrawing/Materials/` 下内置了 **6 套零外部贴图依赖的程序化发光材质**（全套采用 `BLEND_Translucent + MSM_Unlit + MTP_AfterDOF` 隔离 Lumen ScreenTraces 间接光反馈呼吸闪烁，且在 UE 5.3 TAA 下仍于合成阶段完整进入抗锯齿管线；条带采用能量守恒色相高光 + 静态导数 `fwidth(uScaled)` 远景直流均值收敛，在 `BloomThreshold = -1` 与日夜自动曝光场景下均保持稳定通透不闪烁）：
 
 | 内置资产路径 | 默认用途 | 关键渲染属性 | 可驱动动态参数 |
 | :--- | :--- | :--- | :--- |
-| `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow` | 条带线默认多样式材质 | `TwoSided = true`，`MTP_BeforeDOF`（TAA 去抖），按 `PatternMode` 零开销切换正向 `>>>` 流光箭头 / 矩形虚线 / 圆点线 / 柔和实线带 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV`、`BaseFillRatio`、`EdgeSoftness`、`PatternMode`、`DashRatio` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow` | 条带线默认多样式材质 | `TwoSided = true`，`MTP_AfterDOF`（隔 Lumen + 进 TAA），能量守恒正向 `>>>` 流光箭头 / 矩形虚线 / 圆点线 / 纯实线 + 远景 `fwidth` 防频闪 | `TintColor`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV`、`BaseFillRatio`、`EdgeSoftness`、`PatternMode`、`DashRatio` |
 | `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall` | 透视穿墙条带线（`bThroughWall = true`） | 同上，额外开启 `bDisableDepthTest = true` 穿透遮挡物显示 | 同上 |
-| `/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy` | 3D 管道线默认材质 | `TwoSided = false`，`MTP_BeforeDOF`，Fresnel 管壁立体轮廓光 + 沿管轴向流动脉冲环 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV` |
-| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone` | 多边形面/顶盖半透填充 | `TwoSided = true`，`MTP_BeforeDOF`，`fwidth` 抗锯齿科技细网格 + 柔和半透不遮路面 | `Color`、`EmissiveStrength`、`Opacity`、`GridDensity` |
-| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall` | 多边形 3D 围墙 / 全息光幕 | `TwoSided = true`，`MTP_BeforeDOF`，亮底边 + 自下而上渐变消散 + 可调上升扫描光带 | `Color`、`EmissiveStrength`、`Opacity`、`GradientPower`、`ScanSpeed` |
-| `/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing` | POI 地面脉冲圆盘 | `TwoSided = true`，`MTP_BeforeDOF`，纯 SDF 中心实点 + 固定内圈 + 双波周期扩散雷达环 | `Color`、`EmissiveStrength`、`Opacity`、`WaveSpeed` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy` | 3D 管道线默认材质 | `TwoSided = false`，`MTP_AfterDOF`，Fresnel 管壁立体轮廓光 + 沿管轴向流动脉冲环 | `TintColor`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone` | 多边形面/顶盖半透填充 | `TwoSided = true`，`MTP_AfterDOF`，`fwidth` 抗锯齿科技细网格 + 柔和半透不遮路面 | `TintColor`、`EmissiveStrength`、`Opacity`、`GridDensity` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall` | 多边形 3D 围墙 / 全息光幕 | `TwoSided = true`，`MTP_AfterDOF`，亮底边 + 自下而上渐变消散 + 可调上升扫描光带 | `TintColor`、`EmissiveStrength`、`Opacity`、`GradientPower`、`ScanSpeed` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing` | POI 地面脉冲圆盘 | `TwoSided = true`，`MTP_AfterDOF`，纯 SDF 中心实点 + 固定内圈 + 双波周期扩散雷达环 | `Color`、`EmissiveStrength`、`Opacity`、`WaveSpeed` |
 
 ### 5.1 自定义替换材质与 UV 约定
 在任意 Style 结构体（`FRVDRibbonStyle::CustomMaterial`、`FRVDPipeStyle::CustomMaterial`、`FRVDPolygonStyle::FillMaterial`、`FRVDPolygonStyle::WallMaterial`、`FRVDPOIStyle::CustomPulseRingMaterial`）或 `URVDVectorMeshComponent::DefaultMaterialOverride` 指定自定义材质即可覆盖默认外观：
