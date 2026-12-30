@@ -333,17 +333,146 @@ bool FRVDDrawingSubsystemLifecycleTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDRibbonFilletAndPatternTest,
+	"RuntimeVectorDrawing.Geometry.RibbonFilletAndPatternModes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDRibbonFilletAndPatternTest::RunTest(const FString& Parameters)
+{
+	using namespace RVDTestHelpers;
+
+	const TArray<FVector> CornerPts = {
+		FVector(0.0, 0.0, 0.0),
+		FVector(900.0, 0.0, 0.0),
+		FVector(900.0, 900.0, 0.0)
+	};
+
+	FRVDRibbonStyle Style;
+	Style.WidthCm = 300.0f;
+	Style.CornerFilletRadiusCm = 200.0f;
+	Style.CornerArcSegments = 8;
+	Style.PatternMode = ERVDRibbonPatternMode::Dashed;
+	Style.DashRatio = 0.45f;
+	Style.bEnableEndArrowHead = true;
+
+	FRVDMeshData Mesh;
+	TestTrue(TEXT("带中心线倒圆角的 300cm 宽虚线条带应构建成功"), FRVDGeometryBuilder::BuildRibbonMesh(CornerPts, Style, Mesh));
+	TestTrue(TEXT("中心线倒圆角应平滑增加控制点数"), Mesh.ProcessedPointCount > CornerPts.Num());
+	VerifyTopSurface2DFoldFree(*this, Mesh, TEXT("RVD中心圆角宽虚线条带"));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDPolygonExtrudedWallAndTopCapTest,
+	"RuntimeVectorDrawing.Geometry.PolygonExtrudedWallAndTopCap",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDPolygonExtrudedWallAndTopCapTest::RunTest(const FString& Parameters)
+{
+	using namespace RVDTestHelpers;
+
+	auto CountInwardWallTris = [](const FRVDMeshData& WallMesh) -> int32
+	{
+		int32 InwardCount = 0;
+		const int32 NumTris = WallMesh.GetTriangleCount();
+		for (int32 t = 0; t < NumTris; ++t)
+		{
+			const int32 I0 = WallMesh.Triangles[t * 3 + 0];
+			const int32 I1 = WallMesh.Triangles[t * 3 + 1];
+			const int32 I2 = WallMesh.Triangles[t * 3 + 2];
+			const FVector FrontN = FVector::CrossProduct(WallMesh.Vertices[I2] - WallMesh.Vertices[I0], WallMesh.Vertices[I1] - WallMesh.Vertices[I0]);
+			const FVector AvgN = (WallMesh.Normals[I0] + WallMesh.Normals[I1] + WallMesh.Normals[I2]).GetSafeNormal();
+			if (FVector::DotProduct(FrontN, AvgN) <= 0.0)
+			{
+				++InwardCount;
+			}
+		}
+		return InwardCount;
+	};
+
+	// 1. 凹 L 形 3D 带围墙 + 顶盖 + 地面 + 边框完整体
+	{
+		const TArray<FVector> ConcaveL = {
+			FVector(0, 0, 0),
+			FVector(1000, 0, 0),
+			FVector(1000, 500, 0),
+			FVector(500, 500, 0),
+			FVector(500, 1000, 0),
+			FVector(0, 1000, 0)
+		};
+
+		FRVDPolygonStyle Style;
+		Style.bGenerateGroundFill = true;
+		Style.WallHeightCm = 240.0f;
+		Style.bGenerateTopCap = true;
+		Style.bDrawOutline = true;
+		Style.HeightOffsetCm = 6.0f;
+
+		FRVDMeshData FillMesh, OutlineMesh, WallMesh, TopCapMesh;
+		TestTrue(
+			TEXT("凹 L 形带围墙与顶盖应构建成功"),
+			FRVDGeometryBuilder::BuildPolygonMesh(ConcaveL, Style, FillMesh, &OutlineMesh, &WallMesh, &TopCapMesh));
+
+		VerifyTopSurface2DFoldFree(*this, FillMesh, TEXT("3D多边形底面"));
+		VerifyTopSurface2DFoldFree(*this, TopCapMesh, TEXT("3D多边形顶盖"));
+		TestTrue(TEXT("3D围墙网格必须有效"), WallMesh.IsValidMesh());
+		TestEqual(TEXT("3D围墙所有三角面必须严格正面朝外(0内翻)"), CountInwardWallTris(WallMesh), 0);
+
+		const double ExpectedWallArea = FillMesh.PerimeterOrLengthCm * 240.0;
+		const double WallAreaErr = FMath::Abs(WallMesh.TriangulatedAreaCm2 - ExpectedWallArea) / FMath::Max(1.0, ExpectedWallArea);
+		TestTrue(FString::Printf(TEXT("围墙总侧面积(%.1f)应等于周长*高(%.1f, 误差=%.3f%%)"), WallMesh.TriangulatedAreaCm2, ExpectedWallArea, WallAreaErr * 100.0), WallAreaErr < 0.01);
+
+		// 验证顶盖 Z 精确抬升 +240cm（6 + 240 = 246cm）
+		double MinTopZ = TNumericLimits<double>::Max();
+		for (const FVector& V : TopCapMesh.Vertices)
+		{
+			MinTopZ = FMath::Min(MinTopZ, V.Z);
+		}
+		TestTrue(FString::Printf(TEXT("顶盖 Z(%.1f) 应精准抬升至 ~246cm"), MinTopZ), FMath::Abs(MinTopZ - 246.0) < 1.0);
+		TestTrue(TEXT("带顶盖时闭合边框应有效且抬升至顶盖上方"), OutlineMesh.IsValidMesh() && OutlineMesh.Vertices[0].Z > 246.0);
+	}
+
+	// 2. 自交蝴蝶结纯光幕围栏模式（无底面、无顶盖，仅围墙）
+	{
+		const TArray<FVector> Bowtie = {
+			FVector(0, 0, 0),
+			FVector(1000, 0, 0),
+			FVector(0, 1000, 0),
+			FVector(1000, 1000, 0)
+		};
+
+		FRVDPolygonStyle Style;
+		Style.bGenerateGroundFill = false;
+		Style.WallHeightCm = 180.0f;
+		Style.bGenerateTopCap = false;
+		Style.bDrawOutline = false;
+
+		FRVDMeshData FillMesh, WallMesh;
+		TestTrue(
+			TEXT("自交蝴蝶结纯围墙光幕模式应构建成功"),
+			FRVDGeometryBuilder::BuildPolygonMesh(Bowtie, Style, FillMesh, nullptr, &WallMesh, nullptr));
+		TestEqual(TEXT("关闭底面填充时 FillMesh 顶点数应为 0"), FillMesh.Vertices.Num(), 0);
+		TestTrue(TEXT("关闭底面填充时仍应保留净面积量测值"), FillMesh.ExpectedNetAreaCm2 > 1000.0);
+		TestTrue(TEXT("纯围墙网格必须有效"), WallMesh.IsValidMesh());
+		TestEqual(TEXT("自交净化后的围墙所有三角面必须严格朝外(0内翻)"), CountInwardWallTris(WallMesh), 0);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FRVDBuiltInMaterialsCheckTest,
 	"RuntimeVectorDrawing.Assets.BuiltInPathTracerStyleMaterialsValid",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
 bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 {
-	const TCHAR* ExpectedPaths[5] = {
+	const TCHAR* ExpectedPaths[6] = {
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall.M_RVD_PolygonWall"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing")
 	};
 
@@ -357,6 +486,16 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 			if (FCString::Strstr(Path, TEXT("RibbonFlow")) != nullptr)
 			{
 				TestTrue(TEXT("条带材质应启用原生 TwoSided 替代双层共面几何体"), static_cast<bool>(Mat->TwoSided));
+				float DefaultPatternMode = -1.0f;
+				float DefaultDashRatio = -1.0f;
+				TestTrue(TEXT("条带材质必须暴露 PatternMode 参数以支持虚线/圆点/实线切换"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("PatternMode")), DefaultPatternMode));
+				TestTrue(TEXT("条带材质必须暴露 DashRatio 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("DashRatio")), DefaultDashRatio));
+			}
+			if (FCString::Strstr(Path, TEXT("PolygonWall")) != nullptr)
+			{
+				TestTrue(TEXT("围墙光幕材质应启用 TwoSided 确保内外两侧可见"), static_cast<bool>(Mat->TwoSided));
+				float DefaultGradPow = -1.0f;
+				TestTrue(TEXT("围墙材质必须暴露 GradientPower 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GradientPower")), DefaultGradPow));
 			}
 			if (FCString::Strstr(Path, TEXT("ThroughWall")) != nullptr)
 			{

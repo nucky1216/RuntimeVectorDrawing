@@ -22,6 +22,10 @@ namespace RVDPrimCompInternal
 	static const FName Param_AnimSpeed(TEXT("AnimSpeed"));
 	static const FName Param_GridDensity(TEXT("GridDensity"));
 	static const FName Param_WaveSpeed(TEXT("WaveSpeed"));
+	static const FName Param_PatternMode(TEXT("PatternMode"));
+	static const FName Param_DashRatio(TEXT("DashRatio"));
+	static const FName Param_GradientPower(TEXT("GradientPower"));
+	static const FName Param_ScanSpeed(TEXT("ScanSpeed"));
 
 	static const TCHAR* GetBuiltInMaterialPath(const ERVDBuiltInMaterialSlot Slot)
 	{
@@ -35,6 +39,8 @@ namespace RVDPrimCompInternal
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy");
 		case ERVDBuiltInMaterialSlot::PolygonZone:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone");
+		case ERVDBuiltInMaterialSlot::PolygonWall:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall.M_RVD_PolygonWall");
 		case ERVDBuiltInMaterialSlot::POIPulseRing:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing");
 		default:
@@ -186,7 +192,9 @@ void URVDVectorMeshComponent::ApplySectionMID(
 	const float EmissiveStrength,
 	const float Opacity,
 	const float AnimSpeed,
-	const float GridOrWaveScalar)
+	const float GridOrGradientScalar,
+	const float PatternMode,
+	const float DashRatio)
 {
 	UProceduralMeshComponent* MeshComp = EnsureMeshComponent();
 	if (!IsValid(MeshComp) || !IsValid(BaseMaterial))
@@ -232,8 +240,12 @@ void URVDVectorMeshComponent::ApplySectionMID(
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_EmissiveStrength, EmissiveStrength);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_Opacity, Opacity);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_AnimSpeed, AnimSpeed);
-		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_GridDensity, GridOrWaveScalar);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_GridDensity, GridOrGradientScalar);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_GradientPower, GridOrGradientScalar);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_WaveSpeed, AnimSpeed);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_ScanSpeed, AnimSpeed);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_PatternMode, PatternMode);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_DashRatio, FMath::Clamp(DashRatio, 0.15f, 0.88f));
 		MeshComp->SetMaterial(SectionIndex, MID);
 	}
 	else
@@ -260,7 +272,9 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 	const float EmissiveStrength,
 	const float Opacity,
 	const float AnimSpeed,
-	const float ExtraScalarParam)
+	const float ExtraScalarParam,
+	const float PatternMode,
+	const float DashRatio)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_VectorMeshCommitSection);
 
@@ -290,7 +304,7 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 		MeshData.Tangents,
 		false);
 
-	ApplySectionMID(SectionIndex, BaseMaterial, PrimaryColor, EmissiveStrength, Opacity, AnimSpeed, ExtraScalarParam);
+	ApplySectionMID(SectionIndex, BaseMaterial, PrimaryColor, EmissiveStrength, Opacity, AnimSpeed, ExtraScalarParam, PatternMode, DashRatio);
 	SectionTriangleCounts.Add(SectionIndex, MeshData.GetTriangleCount());
 	return true;
 }
@@ -362,7 +376,9 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 		Style.EmissiveStrength,
 		Style.Opacity,
 		Style.AnimSpeed,
-		1.0f);
+		1.0f,
+		static_cast<float>(static_cast<uint8>(Style.PatternMode)),
+		Style.DashRatio);
 }
 
 bool URVDVectorMeshComponent::BuildArcRibbon(
@@ -453,36 +469,51 @@ bool URVDVectorMeshComponent::BuildPolygonFromWorldPoints(
 	const TArray<FVector>& WorldBoundaryPoints,
 	const FRVDPolygonStyle& Style,
 	const int32 FillSectionIndex,
-	const int32 OutlineSectionIndex)
+	const int32 OutlineSectionIndex,
+	const int32 WallSectionIndex,
+	const int32 TopCapSectionIndex)
 {
 	if (WorldBoundaryPoints.Num() < 3)
 	{
-		ClearSection(FillSectionIndex);
-		ClearSection(OutlineSectionIndex);
+		if (FillSectionIndex >= 0) { ClearSection(FillSectionIndex); }
+		if (OutlineSectionIndex >= 0) { ClearSection(OutlineSectionIndex); }
+		if (WallSectionIndex >= 0) { ClearSection(WallSectionIndex); }
+		if (TopCapSectionIndex >= 0) { ClearSection(TopCapSectionIndex); }
 		return false;
 	}
 
 	TArray<FVector> LocalPoints;
 	TransformWorldPointsToLocal(WorldBoundaryPoints, LocalPoints);
-	return BuildPolygonFromLocalPoints(LocalPoints, Style, FillSectionIndex, OutlineSectionIndex);
+	return BuildPolygonFromLocalPoints(LocalPoints, Style, FillSectionIndex, OutlineSectionIndex, WallSectionIndex, TopCapSectionIndex);
 }
 
 bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 	const TArray<FVector>& LocalBoundaryPoints,
 	const FRVDPolygonStyle& Style,
 	const int32 FillSectionIndex,
-	const int32 OutlineSectionIndex)
+	const int32 OutlineSectionIndex,
+	const int32 WallSectionIndex,
+	const int32 TopCapSectionIndex)
 {
+	const bool bWantWall = (Style.WallHeightCm > 1.0f) && (WallSectionIndex >= 0);
+	const bool bWantTopCap = bWantWall && Style.bGenerateTopCap && (TopCapSectionIndex >= 0);
+
 	FRVDMeshData FillData;
 	FRVDMeshData OutlineData;
+	FRVDMeshData WallData;
+	FRVDMeshData TopCapData;
 	if (!FRVDGeometryBuilder::BuildPolygonMesh(
 		LocalBoundaryPoints,
 		Style,
 		FillData,
-		Style.bDrawOutline ? &OutlineData : nullptr))
+		(Style.bDrawOutline && OutlineSectionIndex >= 0) ? &OutlineData : nullptr,
+		bWantWall ? &WallData : nullptr,
+		bWantTopCap ? &TopCapData : nullptr))
 	{
-		ClearSection(FillSectionIndex);
-		ClearSection(OutlineSectionIndex);
+		if (FillSectionIndex >= 0) { ClearSection(FillSectionIndex); }
+		if (OutlineSectionIndex >= 0) { ClearSection(OutlineSectionIndex); }
+		if (WallSectionIndex >= 0) { ClearSection(WallSectionIndex); }
+		if (TopCapSectionIndex >= 0) { ClearSection(TopCapSectionIndex); }
 		return false;
 	}
 
@@ -490,35 +521,81 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 	LastAreaSquareMeters = static_cast<float>(FillData.ExpectedNetAreaCm2 * 0.0001);
 
 	UMaterialInterface* FillMat = ResolveMaterialForSlot(Style.FillMaterial, ERVDBuiltInMaterialSlot::PolygonZone);
-	const bool bFillOk = CommitMeshDataToSection(
-		FillData,
-		FillSectionIndex,
-		FillMat,
-		Style.FillColor,
-		Style.EmissiveStrength,
-		Style.FillColor.A,
-		0.0f,
-		Style.GridDensity);
+
+	bool bAnyCommitted = false;
+	if (Style.bGenerateGroundFill && FillSectionIndex >= 0 && FillData.IsValidMesh())
+	{
+		bAnyCommitted |= CommitMeshDataToSection(
+			FillData,
+			FillSectionIndex,
+			FillMat,
+			Style.FillColor,
+			Style.EmissiveStrength,
+			Style.FillColor.A,
+			0.0f,
+			Style.GridDensity);
+	}
+	else if (FillSectionIndex >= 0)
+	{
+		ClearSection(FillSectionIndex);
+	}
 
 	if (Style.bDrawOutline && OutlineSectionIndex >= 0 && OutlineData.IsValidMesh())
 	{
 		UMaterialInterface* OutlineMat = ResolveMaterialForSlot(Style.OutlineMaterial, ERVDBuiltInMaterialSlot::RibbonFlow);
-		CommitMeshDataToSection(
+		bAnyCommitted |= CommitMeshDataToSection(
 			OutlineData,
 			OutlineSectionIndex,
 			OutlineMat,
 			Style.OutlineColor,
 			Style.EmissiveStrength * 1.4f,
 			Style.OutlineColor.A,
-			0.6f,
-			1.0f);
+			0.0f,
+			1.0f,
+			static_cast<float>(static_cast<uint8>(ERVDRibbonPatternMode::Solid)),
+			0.52f);
 	}
 	else if (OutlineSectionIndex >= 0)
 	{
 		ClearSection(OutlineSectionIndex);
 	}
 
-	return bFillOk;
+	if (bWantWall && WallData.IsValidMesh())
+	{
+		UMaterialInterface* WallMat = ResolveMaterialForSlot(Style.WallMaterial, ERVDBuiltInMaterialSlot::PolygonWall);
+		bAnyCommitted |= CommitMeshDataToSection(
+			WallData,
+			WallSectionIndex,
+			WallMat,
+			Style.WallColor,
+			Style.EmissiveStrength * 1.15f,
+			Style.WallColor.A,
+			Style.WallScanSpeed,
+			Style.WallGradientPower);
+	}
+	else if (WallSectionIndex >= 0)
+	{
+		ClearSection(WallSectionIndex);
+	}
+
+	if (bWantTopCap && TopCapData.IsValidMesh())
+	{
+		bAnyCommitted |= CommitMeshDataToSection(
+			TopCapData,
+			TopCapSectionIndex,
+			FillMat,
+			Style.FillColor,
+			Style.EmissiveStrength * 1.05f,
+			FMath::Clamp(Style.FillColor.A * 1.08f, 0.08f, 0.95f),
+			0.0f,
+			Style.GridDensity);
+	}
+	else if (TopCapSectionIndex >= 0)
+	{
+		ClearSection(TopCapSectionIndex);
+	}
+
+	return bAnyCommitted;
 }
 
 void URVDVectorMeshComponent::ClearSection(const int32 SectionIndex)

@@ -178,12 +178,14 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 290);
 		UMaterialExpressionScalarParameter* BaseFillParam = AddScalarParam(Mat, TEXT("BaseFillRatio"), 0.34f, -700, 380);
 		UMaterialExpressionScalarParameter* EdgeSoftnessParam = AddScalarParam(Mat, TEXT("EdgeSoftness"), 0.16f, -700, 470);
+		UMaterialExpressionScalarParameter* PatternModeParam = AddScalarParam(Mat, TEXT("PatternMode"), 0.0f, -700, 560);
+		UMaterialExpressionScalarParameter* DashRatioParam = AddScalarParam(Mat, TEXT("DashRatio"), 0.52f, -700, 650);
 
 		// Custom 节点输出 float2(LuminanceBoost, AlphaMask)：
-		// 1) 正向 V 形箭头：frac(u + vCenter * 0.36) 严格朝向 +U（目标出口），并沿 +U 顺向平滑推进；
+		// 1) 支持 4 种程序化线型 PatternMode：0=正向 >>> 流光箭头、1=矩形虚线段、2=圆点虚线、3=柔和实线带；
 		// 2) 全程采用柔和过渡波形（无硬阶跃断崖，无依赖抖动阈值的 fwidth 开关跳变），经主 TAA 抗锯齿后彻底零闪烁！
 		UMaterialExpressionCustom* PatternCustom = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
-		PatternCustom->Description = TEXT("RVD_ProceduralFlowChevronSmooth");
+		PatternCustom->Description = TEXT("RVD_ProceduralRibbonMultiPatternSmooth");
 		PatternCustom->OutputType = CMOT_Float2;
 		PatternCustom->Inputs.Empty();
 		AddCustomInput(PatternCustom, TEXT("UV"), TexCoord);
@@ -192,17 +194,50 @@ namespace RVDMatBuilderInternal
 		AddCustomInput(PatternCustom, TEXT("ScaleUV"), ScaleUVParam);
 		AddCustomInput(PatternCustom, TEXT("BaseFill"), BaseFillParam);
 		AddCustomInput(PatternCustom, TEXT("EdgeSoft"), EdgeSoftnessParam);
+		AddCustomInput(PatternCustom, TEXT("PatternMode"), PatternModeParam);
+		AddCustomInput(PatternCustom, TEXT("DashRatio"), DashRatioParam);
 		PatternCustom->Code = TEXT(
 			"float uScaled = UV.x * max(ScaleUV, 0.05);\n"
 			"float u = uScaled - Time * AnimSpeed;\n"
 			"float vCenter = abs(UV.y - 0.5) * 2.0;\n"
 			"float edgeFeather = 1.0 - smoothstep(1.0 - clamp(EdgeSoft, 0.12, 0.45), 1.0, vCenter);\n"
 			"float rimSoft = smoothstep(0.70, 0.90, vCenter) * edgeFeather * 0.55;\n"
-			"float chevronPhase = frac(u + vCenter * 0.36);\n"
-			"float chevronBand = smoothstep(0.06, 0.54, chevronPhase) * (1.0 - smoothstep(0.62, 0.86, chevronPhase));\n"
-			"float chevronMask = chevronBand * (1.0 - smoothstep(0.70, 0.95, vCenter));\n"
-			"float alphaMask = saturate(max(BaseFill, max(chevronMask * 0.88, rimSoft)) * edgeFeather);\n"
-			"float lumBoost = 0.78 + chevronMask * 0.52 + rimSoft * 0.32;\n"
+			"float pMode = floor(PatternMode + 0.5);\n"
+			"float dRatio = clamp(DashRatio, 0.15, 0.88);\n"
+			"float alphaMask = 0.0;\n"
+			"float lumBoost = 0.85;\n"
+			"if (pMode < 0.5)\n"
+			"{\n"
+			"    float chevronPhase = frac(u + vCenter * 0.36);\n"
+			"    float chevronBand = smoothstep(0.06, 0.54, chevronPhase) * (1.0 - smoothstep(0.62, 0.86, chevronPhase));\n"
+			"    float chevronMask = chevronBand * (1.0 - smoothstep(0.70, 0.95, vCenter));\n"
+			"    alphaMask = saturate(max(BaseFill, max(chevronMask * 0.88, rimSoft)) * edgeFeather);\n"
+			"    lumBoost = 0.78 + chevronMask * 0.52 + rimSoft * 0.32;\n"
+			"}\n"
+			"else if (pMode < 1.5)\n"
+			"{\n"
+			"    float uFrac = frac(u * 2.0);\n"
+			"    float dashMask = smoothstep(0.03, 0.11, uFrac) * (1.0 - smoothstep(max(0.14, dRatio - 0.06), min(0.98, dRatio + 0.05), uFrac));\n"
+			"    float bodyBand = 1.0 - smoothstep(0.78, 0.96, vCenter);\n"
+			"    float dashFinal = dashMask * bodyBand;\n"
+			"    alphaMask = saturate(dashFinal * 0.94 * edgeFeather);\n"
+			"    lumBoost = 0.90 + dashFinal * 0.40;\n"
+			"}\n"
+			"else if (pMode < 2.5)\n"
+			"{\n"
+			"    float cellU = frac(u * 3.0) - 0.5;\n"
+			"    float dotRadius = lerp(0.18, 0.40, dRatio);\n"
+			"    float distToDot = length(float2(cellU / max(dotRadius, 0.10), (UV.y - 0.5) / 0.34));\n"
+			"    float dotMask = 1.0 - smoothstep(0.68, 1.0, distToDot);\n"
+			"    alphaMask = saturate(dotMask * 0.96 * edgeFeather);\n"
+			"    lumBoost = 0.92 + dotMask * 0.45;\n"
+			"}\n"
+			"else\n"
+			"{\n"
+			"    float coreSoft = 1.0 - smoothstep(0.72, 0.96, vCenter);\n"
+			"    alphaMask = saturate((0.76 * coreSoft + rimSoft * 0.45) * edgeFeather);\n"
+			"    lumBoost = 0.86 + rimSoft * 0.38;\n"
+			"}\n"
 			"return float2(lumBoost, alphaMask);\n"
 		);
 
@@ -459,6 +494,82 @@ namespace RVDMatBuilderInternal
 
 		return FinalizeAndSaveMaterial(Mat, Pkg);
 	}
+
+	/**
+	 * 6) 构建多边形 3D 围墙 / 全息电子光幕材质（M_RVD_PolygonWall）：
+	 * - 参考 PathTracer M_PT_Gradient：底部高亮贴地底座线 + 自下而上柔和透明消散 + 可调垂直扫描光带；
+	 * - 走 MTP_BeforeDOF + TwoSided，确保围墙内外双侧清晰可见且在 TAA 下零闪烁。
+	 */
+	static bool BuildPolygonWallMaterial(const FString& AssetName)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -900, 0);
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -900, 120);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
+
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("Color"), FLinearColor(0.18f, 0.72f, 1.0f, 0.80f), -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.45f, -700, 0);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.78f, -700, 100);
+		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), 1.65f, -700, 200);
+		UMaterialExpressionScalarParameter* ScanSpeedParam = AddScalarParam(Mat, TEXT("ScanSpeed"), 0.55f, -700, 300);
+
+		UMaterialExpressionCustom* WallCustom = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
+		WallCustom->Description = TEXT("RVD_PolygonGradientHoloWall");
+		WallCustom->OutputType = CMOT_Float2;
+		WallCustom->Inputs.Empty();
+		AddCustomInput(WallCustom, TEXT("UV"), TexCoord);
+		AddCustomInput(WallCustom, TEXT("Time"), TimeNode);
+		AddCustomInput(WallCustom, TEXT("GradientPower"), GradientPowerParam);
+		AddCustomInput(WallCustom, TEXT("ScanSpeed"), ScanSpeedParam);
+		WallCustom->Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float gradFade = pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.2, 6.0));\n"
+			"float baseLine = 1.0 - smoothstep(0.0, 0.075, h);\n"
+			"float topRim = smoothstep(0.90, 1.0, h) * 0.26;\n"
+			"float scanActive = step(0.001, abs(ScanSpeed));\n"
+			"float scanPhase = frac(h - Time * ScanSpeed);\n"
+			"float scanBand = smoothstep(0.0, 0.10, scanPhase) * (1.0 - smoothstep(0.10, 0.30, scanPhase)) * (1.0 - h * 0.45) * scanActive;\n"
+			"float vertRibbon = (0.5 + 0.5 * sin(UV.x * 6.2831853 * 2.0)) * 0.06;\n"
+			"float alpha = saturate(gradFade * 0.72 + baseLine * 0.55 + scanBand * 0.26 + topRim * 0.40);\n"
+			"float lum = 0.72 + baseLine * 0.85 + scanBand * 0.50 + topRim * 0.35 + vertRibbon;\n"
+			"return float2(lum, alpha);\n"
+		);
+
+		UMaterialExpressionComponentMask* LumMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 60);
+		LumMask->R = 1; LumMask->G = 0; LumMask->B = 0; LumMask->A = 0;
+		LumMask->Input.Connect(0, WallCustom);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
+		AlphaMask->R = 0; AlphaMask->G = 1; AlphaMask->B = 0; AlphaMask->A = 0;
+		AlphaMask->Input.Connect(0, WallCustom);
+
+		UMaterialExpressionMultiply* MulVertCol = AddExpr<UMaterialExpressionMultiply>(Mat, -360, -240);
+		MulVertCol->A.Connect(0, ColorParam);
+		MulVertCol->B.Connect(0, VertColor);
+
+		UMaterialExpressionMultiply* MulStrength = AddExpr<UMaterialExpressionMultiply>(Mat, -140, -180);
+		MulStrength->A.Connect(0, MulVertCol);
+		MulStrength->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -80);
+		RawEmissive->A.Connect(0, MulStrength);
+		RawEmissive->B.Connect(0, LumMask);
+
+		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 280, -80);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, AdaptedEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
 }
 
 URVDMaterialAssetsBuilderCommandlet::URVDMaterialAssetsBuilderCommandlet()
@@ -480,6 +591,7 @@ int32 URVDMaterialAssetsBuilderCommandlet::Main(const FString& Params)
 	bAllOk &= BuildRibbonFlowMaterial(TEXT("M_RVD_RibbonFlow_ThroughWall"), true);
 	bAllOk &= BuildPipeEnergyMaterial(TEXT("M_RVD_PipeEnergy"));
 	bAllOk &= BuildPolygonZoneMaterial(TEXT("M_RVD_PolygonZone"));
+	bAllOk &= BuildPolygonWallMaterial(TEXT("M_RVD_PolygonWall"));
 	bAllOk &= BuildPOIPulseRingMaterial(TEXT("M_RVD_POIPulseRing"));
 
 	if (!bAllOk)
@@ -488,6 +600,6 @@ int32 URVDMaterialAssetsBuilderCommandlet::Main(const FString& Params)
 		return 1;
 	}
 
-	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 全部 5 套内置材质资产已成功生成到 /RuntimeVectorDrawing/Materials/"));
+	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 全部 6 套内置材质资产已成功生成到 /RuntimeVectorDrawing/Materials/"));
 	return 0;
 }

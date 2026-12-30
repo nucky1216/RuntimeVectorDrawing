@@ -714,6 +714,18 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 
 	TArray<FVector> CleanedPoints3D;
 	SimplifyPolylineRDP(ControlPoints, Style.SimplifyToleranceCm, CleanedPoints3D, bIsClosedLoop);
+
+	// 若启用中心折线倒圆角（CornerFilletRadiusCm > 0），先对中心线拐点做圆弧倒角，实现内外同心平滑圆角条带
+	if (Style.CornerFilletRadiusCm > 1.0f && CleanedPoints3D.Num() >= 3)
+	{
+		TArray<FVector> FilletedCenter;
+		BuildFilletedPolyline3D(CleanedPoints3D, Style.CornerFilletRadiusCm, Style.CornerArcSegments, bIsClosedLoop, FilletedCenter);
+		if (FilletedCenter.Num() >= 2)
+		{
+			CleanedPoints3D = MoveTemp(FilletedCenter);
+		}
+	}
+
 	OutMeshData.ProcessedPointCount = CleanedPoints3D.Num();
 
 	if (CleanedPoints3D.Num() < 2 || (bIsClosedLoop && CleanedPoints3D.Num() < 3))
@@ -1192,7 +1204,9 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 	TConstArrayView<FVector> BoundaryPoints,
 	const FRVDPolygonStyle& Style,
 	FRVDMeshData& OutFillMeshData,
-	FRVDMeshData* OutOptionalOutlineMeshData)
+	FRVDMeshData* OutOptionalOutlineMeshData,
+	FRVDMeshData* OutOptionalWallMeshData,
+	FRVDMeshData* OutOptionalTopCapMeshData)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_BuildPolygonMesh);
 
@@ -1203,6 +1217,14 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 	if (OutOptionalOutlineMeshData)
 	{
 		OutOptionalOutlineMeshData->Reset();
+	}
+	if (OutOptionalWallMeshData)
+	{
+		OutOptionalWallMeshData->Reset();
+	}
+	if (OutOptionalTopCapMeshData)
+	{
+		OutOptionalTopCapMeshData->Reset();
 	}
 	OutFillMeshData.InputPointCount = BoundaryPoints.Num();
 
@@ -1255,13 +1277,31 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 
 	OutFillMeshData.OutputPolygonCount = CleanPolygons.Num();
 	const double SafeTileCm = FMath::Max(10.0, static_cast<double>(Style.UVTileSizeCm));
+	const bool bHasWall = (Style.WallHeightCm > 1.0f);
+	const bool bNeedTopCap = bHasWall && Style.bGenerateTopCap && (OutOptionalTopCapMeshData != nullptr);
+	const double WallH = bHasWall ? static_cast<double>(Style.WallHeightCm) : 0.0;
 
-	// 4. 约束 Delaunay 三角化（CDT）构建填充面
+	// 4. 约束 Delaunay 三角化（CDT）构建地面填充面与可选顶盖面（共用同一干净三角网，100% 严丝合缝）
 	for (const FGeneralPolygon2d& GeneralPoly : CleanPolygons)
 	{
 		OutFillMeshData.OutputHoleCount += GeneralPoly.GetHoles().Num();
-		OutFillMeshData.ExpectedNetAreaCm2 += ComputeGeneralPolygonNetArea(GeneralPoly);
-		OutFillMeshData.PerimeterOrLengthCm += ComputePolygonPerimeter(GeneralPoly.GetOuter());
+		const double PolyNetArea = ComputeGeneralPolygonNetArea(GeneralPoly);
+		const double PolyPerim = ComputePolygonPerimeter(GeneralPoly.GetOuter());
+		OutFillMeshData.ExpectedNetAreaCm2 += PolyNetArea;
+		OutFillMeshData.PerimeterOrLengthCm += PolyPerim;
+
+		if (bNeedTopCap)
+		{
+			OutOptionalTopCapMeshData->OutputPolygonCount += 1;
+			OutOptionalTopCapMeshData->OutputHoleCount += GeneralPoly.GetHoles().Num();
+			OutOptionalTopCapMeshData->ExpectedNetAreaCm2 += PolyNetArea;
+			OutOptionalTopCapMeshData->PerimeterOrLengthCm += PolyPerim;
+		}
+
+		if (!Style.bGenerateGroundFill && !bNeedTopCap)
+		{
+			continue;
+		}
 
 		TArray<FVector2d> TriVerts2D;
 		const TArray<FIndex3i> Tris = ConstrainedDelaunayTriangulateWithVertices<double>(GeneralPoly, TriVerts2D);
@@ -1270,88 +1310,232 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 			continue;
 		}
 
-		const int32 TopBaseVertIdx = OutFillMeshData.Vertices.Num();
-		const int32 NumPolyVerts = TriVerts2D.Num();
-		const int32 Mult = Style.bGenerateBottomFace ? 2 : 1;
-
-		OutFillMeshData.Vertices.Reserve(OutFillMeshData.Vertices.Num() + NumPolyVerts * Mult);
-		OutFillMeshData.Normals.Reserve(OutFillMeshData.Normals.Num() + NumPolyVerts * Mult);
-		OutFillMeshData.UVs.Reserve(OutFillMeshData.UVs.Num() + NumPolyVerts * Mult);
-		OutFillMeshData.VertexColors.Reserve(OutFillMeshData.VertexColors.Num() + NumPolyVerts * Mult);
-		OutFillMeshData.Tangents.Reserve(OutFillMeshData.Tangents.Num() + NumPolyVerts * Mult);
-		OutFillMeshData.Triangles.Reserve(OutFillMeshData.Triangles.Num() + Tris.Num() * 3 * Mult);
-
-		for (const FVector2d& V2 : TriVerts2D)
+		auto AppendTriangulatedCap = [&](FRVDMeshData& TargetMesh, const double ExtraZOffset, const bool bMirrorBottom)
 		{
-			const double VertexZ = (BoundaryCache.ZSpan > 1.0)
-				? BoundaryCache.Project2DPoint(V2).HeightZ
-				: BoundaryCache.AvgZ;
+			const int32 BaseVertIdx = TargetMesh.Vertices.Num();
+			const int32 NumPolyVerts = TriVerts2D.Num();
+			const int32 Mult = bMirrorBottom ? 2 : 1;
 
-			OutFillMeshData.Vertices.Add(FVector(V2.X, V2.Y, VertexZ));
-			OutFillMeshData.Normals.Add(FVector::UpVector);
-			OutFillMeshData.UVs.Add(FVector2D(static_cast<float>(V2.X / SafeTileCm), static_cast<float>(V2.Y / SafeTileCm)));
-			OutFillMeshData.VertexColors.Add(Style.FillColor);
-			OutFillMeshData.Tangents.Add(FProcMeshTangent(FVector::ForwardVector, false));
+			TargetMesh.Vertices.Reserve(TargetMesh.Vertices.Num() + NumPolyVerts * Mult);
+			TargetMesh.Normals.Reserve(TargetMesh.Normals.Num() + NumPolyVerts * Mult);
+			TargetMesh.UVs.Reserve(TargetMesh.UVs.Num() + NumPolyVerts * Mult);
+			TargetMesh.VertexColors.Reserve(TargetMesh.VertexColors.Num() + NumPolyVerts * Mult);
+			TargetMesh.Tangents.Reserve(TargetMesh.Tangents.Num() + NumPolyVerts * Mult);
+			TargetMesh.Triangles.Reserve(TargetMesh.Triangles.Num() + Tris.Num() * 3 * Mult);
+
+			for (const FVector2d& V2 : TriVerts2D)
+			{
+				const double VertexZ = ((BoundaryCache.ZSpan > 1.0) ? BoundaryCache.Project2DPoint(V2).HeightZ : BoundaryCache.AvgZ) + ExtraZOffset;
+				TargetMesh.Vertices.Add(FVector(V2.X, V2.Y, VertexZ));
+				TargetMesh.Normals.Add(FVector::UpVector);
+				TargetMesh.UVs.Add(FVector2D(static_cast<float>(V2.X / SafeTileCm), static_cast<float>(V2.Y / SafeTileCm)));
+				TargetMesh.VertexColors.Add(Style.FillColor);
+				TargetMesh.Tangents.Add(FProcMeshTangent(FVector::ForwardVector, false));
+			}
+
+			for (const FIndex3i& Tri : Tris)
+			{
+				if (!TriVerts2D.IsValidIndex(Tri.A) || !TriVerts2D.IsValidIndex(Tri.B) || !TriVerts2D.IsValidIndex(Tri.C))
+				{
+					continue;
+				}
+				const double SignedArea2 = Cross2D(TriVerts2D[Tri.A], TriVerts2D[Tri.B], TriVerts2D[Tri.C]);
+				if (FMath::Abs(SignedArea2) <= 1e-4)
+				{
+					continue;
+				}
+
+				TargetMesh.TriangulatedAreaCm2 += FMath::Abs(SignedArea2) * 0.5;
+				if (SignedArea2 > 0.0)
+				{
+					TargetMesh.Triangles.Add(BaseVertIdx + Tri.A);
+					TargetMesh.Triangles.Add(BaseVertIdx + Tri.C);
+					TargetMesh.Triangles.Add(BaseVertIdx + Tri.B);
+				}
+				else
+				{
+					TargetMesh.Triangles.Add(BaseVertIdx + Tri.A);
+					TargetMesh.Triangles.Add(BaseVertIdx + Tri.B);
+					TargetMesh.Triangles.Add(BaseVertIdx + Tri.C);
+				}
+			}
+
+			if (bMirrorBottom)
+			{
+				AppendBottomFaceMirror(TargetMesh, BaseVertIdx, NumPolyVerts, TriVerts2D, Tris);
+			}
+		};
+
+		if (Style.bGenerateGroundFill)
+		{
+			AppendTriangulatedCap(OutFillMeshData, 0.0, Style.bGenerateBottomFace);
 		}
-
-		for (const FIndex3i& Tri : Tris)
+		if (bNeedTopCap)
 		{
-			if (!TriVerts2D.IsValidIndex(Tri.A) || !TriVerts2D.IsValidIndex(Tri.B) || !TriVerts2D.IsValidIndex(Tri.C))
-			{
-				continue;
-			}
-			const double SignedArea2 = Cross2D(TriVerts2D[Tri.A], TriVerts2D[Tri.B], TriVerts2D[Tri.C]);
-			if (FMath::Abs(SignedArea2) <= 1e-4)
-			{
-				continue;
-			}
-
-			OutFillMeshData.TriangulatedAreaCm2 += FMath::Abs(SignedArea2) * 0.5;
-			if (SignedArea2 > 0.0)
-			{
-				OutFillMeshData.Triangles.Add(TopBaseVertIdx + Tri.A);
-				OutFillMeshData.Triangles.Add(TopBaseVertIdx + Tri.C);
-				OutFillMeshData.Triangles.Add(TopBaseVertIdx + Tri.B);
-			}
-			else
-			{
-				OutFillMeshData.Triangles.Add(TopBaseVertIdx + Tri.A);
-				OutFillMeshData.Triangles.Add(TopBaseVertIdx + Tri.B);
-				OutFillMeshData.Triangles.Add(TopBaseVertIdx + Tri.C);
-			}
-		}
-
-		if (Style.bGenerateBottomFace)
-		{
-			AppendBottomFaceMirror(OutFillMeshData, TopBaseVertIdx, NumPolyVerts, TriVerts2D, Tris);
+			AppendTriangulatedCap(*OutOptionalTopCapMeshData, WallH, false);
 		}
 	}
 
-	if (OutFillMeshData.Vertices.Num() < 3 || OutFillMeshData.Triangles.Num() < 3)
+	if (bNeedTopCap && OutOptionalTopCapMeshData->Vertices.Num() >= 3 && OutOptionalTopCapMeshData->Triangles.Num() >= 3)
 	{
-		OutFillMeshData.FailureReason = TEXT("多边形三角化未产出有效三角面（可能面积为零）");
+		OutOptionalTopCapMeshData->bSucceeded = true;
+	}
+
+	// 5. 若启用 3D 围墙拉伸（WallHeightCm > 0），沿所有净化后的外环与孔洞环垂直拉伸四周围墙（外法线严格朝外）
+	if (bHasWall && OutOptionalWallMeshData != nullptr)
+	{
+		auto ExtrudeRingWalls = [&](const FPolygon2d& RawRing, const bool bIsOuterCCW)
+		{
+			FPolygon2d OrientedRing = RawRing;
+			const double Area = OrientedRing.SignedArea();
+			// 外环统一数学 CCW（Area > 0），孔洞环统一数学 CW（Area < 0）：
+			// 如此对于任一边 A -> B，右侧法线 (dy, -dx, 0) 对外环指向多边形外部、对孔洞指向孔洞内腔（均严格朝向可见空气侧）
+			if ((bIsOuterCCW && Area < 0.0) || (!bIsOuterCCW && Area > 0.0))
+			{
+				OrientedRing.Reverse();
+			}
+
+			const TArray<FVector2d>& RingVerts = OrientedRing.GetVertices();
+			const int32 N = RingVerts.Num();
+			if (N < 3)
+			{
+				return;
+			}
+
+			double AccumPerim = 0.0;
+			OutOptionalWallMeshData->Vertices.Reserve(OutOptionalWallMeshData->Vertices.Num() + N * 4);
+			OutOptionalWallMeshData->Normals.Reserve(OutOptionalWallMeshData->Normals.Num() + N * 4);
+			OutOptionalWallMeshData->UVs.Reserve(OutOptionalWallMeshData->UVs.Num() + N * 4);
+			OutOptionalWallMeshData->VertexColors.Reserve(OutOptionalWallMeshData->VertexColors.Num() + N * 4);
+			OutOptionalWallMeshData->Tangents.Reserve(OutOptionalWallMeshData->Tangents.Num() + N * 4);
+			OutOptionalWallMeshData->Triangles.Reserve(OutOptionalWallMeshData->Triangles.Num() + N * 6);
+
+			for (int32 i = 0; i < N; ++i)
+			{
+				const FVector2d& A2 = RingVerts[i];
+				const FVector2d& B2 = RingVerts[(i + 1) % N];
+				const FVector2d Edge2D = B2 - A2;
+				const double SegLen = Edge2D.Length();
+				if (SegLen <= 1e-3)
+				{
+					continue;
+				}
+
+				const double ZA = (BoundaryCache.ZSpan > 1.0) ? BoundaryCache.Project2DPoint(A2).HeightZ : BoundaryCache.AvgZ;
+				const double ZB = (BoundaryCache.ZSpan > 1.0) ? BoundaryCache.Project2DPoint(B2).HeightZ : BoundaryCache.AvgZ;
+
+				const FVector BotA(A2.X, A2.Y, ZA);
+				const FVector BotB(B2.X, B2.Y, ZB);
+				const FVector TopA(A2.X, A2.Y, ZA + WallH);
+				const FVector TopB(B2.X, B2.Y, ZB + WallH);
+
+				const FVector EdgeDir3D = (BotB - BotA).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+				const FVector OutNormal = FVector(Edge2D.Y, -Edge2D.X, 0.0).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+				const FProcMeshTangent WallTan(EdgeDir3D, false);
+
+				const float U0 = static_cast<float>(AccumPerim / SafeTileCm);
+				const float U1 = static_cast<float>((AccumPerim + SegLen) / SafeTileCm);
+				AccumPerim += SegLen;
+
+				const int32 Base = OutOptionalWallMeshData->Vertices.Num();
+				OutOptionalWallMeshData->Vertices.Add(BotA); // Base + 0
+				OutOptionalWallMeshData->Vertices.Add(BotB); // Base + 1
+				OutOptionalWallMeshData->Vertices.Add(TopB); // Base + 2
+				OutOptionalWallMeshData->Vertices.Add(TopA); // Base + 3
+
+				OutOptionalWallMeshData->Normals.Add(OutNormal);
+				OutOptionalWallMeshData->Normals.Add(OutNormal);
+				OutOptionalWallMeshData->Normals.Add(OutNormal);
+				OutOptionalWallMeshData->Normals.Add(OutNormal);
+
+				OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 0.0f));
+				OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 0.0f));
+				OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 1.0f));
+				OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 1.0f));
+
+				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
+				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
+				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
+				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
+
+				OutOptionalWallMeshData->Tangents.Add(WallTan);
+				OutOptionalWallMeshData->Tangents.Add(WallTan);
+				OutOptionalWallMeshData->Tangents.Add(WallTan);
+				OutOptionalWallMeshData->Tangents.Add(WallTan);
+
+				// UE ProceduralMesh 左手系正面法线 = Cross(V2 - V0, V1 - V0)
+				// 验证：若 Edge = (+1,0,0)，OutNormal = (0,-1,0)，V0=BotA, V1=BotB(+X), V2=TopB(+X,+Z):
+				// Cross(V2-V0, V1-V0) = (+1,0,+1) x (+1,0,0) = (0,+1,0) 反了 -> 所以 (BotA, TopB, BotB) 的 Cross = (0,-1,0) = OutNormal！
+				auto EmitOutwardTri = [&](const int32 IA, const int32 IB, const int32 IC)
+				{
+					const FVector& P0 = OutOptionalWallMeshData->Vertices[IA];
+					const FVector& P1 = OutOptionalWallMeshData->Vertices[IB];
+					const FVector& P2 = OutOptionalWallMeshData->Vertices[IC];
+					const FVector FrontN = FVector::CrossProduct(P2 - P0, P1 - P0);
+					if (FVector::DotProduct(FrontN, OutNormal) >= 0.0)
+					{
+						OutOptionalWallMeshData->Triangles.Add(IA);
+						OutOptionalWallMeshData->Triangles.Add(IB);
+						OutOptionalWallMeshData->Triangles.Add(IC);
+					}
+					else
+					{
+						OutOptionalWallMeshData->Triangles.Add(IA);
+						OutOptionalWallMeshData->Triangles.Add(IC);
+						OutOptionalWallMeshData->Triangles.Add(IB);
+					}
+				};
+
+				EmitOutwardTri(Base + 0, Base + 2, Base + 1);
+				EmitOutwardTri(Base + 0, Base + 3, Base + 2);
+				OutOptionalWallMeshData->TriangulatedAreaCm2 += SegLen * WallH;
+			}
+			OutOptionalWallMeshData->PerimeterOrLengthCm += AccumPerim;
+		};
+
+		for (const FGeneralPolygon2d& GeneralPoly : CleanPolygons)
+		{
+			ExtrudeRingWalls(GeneralPoly.GetOuter(), true);
+			for (const FPolygon2d& Hole : GeneralPoly.GetHoles())
+			{
+				ExtrudeRingWalls(Hole, false);
+			}
+		}
+
+		OutOptionalWallMeshData->OutputPolygonCount = CleanPolygons.Num();
+		OutOptionalWallMeshData->bSucceeded = (OutOptionalWallMeshData->Vertices.Num() >= 3 && OutOptionalWallMeshData->Triangles.Num() >= 3);
+	}
+
+	const bool bAnyValidSurface =
+		(OutFillMeshData.Vertices.Num() >= 3 && OutFillMeshData.Triangles.Num() >= 3)
+		|| (OutOptionalWallMeshData && OutOptionalWallMeshData->bSucceeded)
+		|| (OutOptionalTopCapMeshData && OutOptionalTopCapMeshData->bSucceeded);
+
+	if (!bAnyValidSurface)
+	{
+		OutFillMeshData.FailureReason = TEXT("多边形未产出有效三角面（可能面积为零）");
 		return false;
 	}
 
 	OutFillMeshData.bSucceeded = true;
 
-	// 5. 可选生成无折叠闭合高光边框线（抬高 +2cm 避免与填充面共面 Z-Fighting）
+	// 6. 可选生成无折叠闭合高光边框线（带顶盖时贴在顶盖边缘，否则贴在地面底边）
 	if (OutOptionalOutlineMeshData && Style.bDrawOutline && Style.OutlineWidthCm >= 2.0f)
 	{
 		FRVDRibbonStyle OutlineRibbonStyle;
 		OutlineRibbonStyle.WidthCm = Style.OutlineWidthCm;
 		OutlineRibbonStyle.JoinType = ERVDRibbonJoinType::Round;
 		OutlineRibbonStyle.EndType = ERVDRibbonEndType::ClosedLoop;
+		OutlineRibbonStyle.PatternMode = ERVDRibbonPatternMode::Solid;
 		OutlineRibbonStyle.bEnableEndArrowHead = false;
-		OutlineRibbonStyle.bGenerateBottomFace = Style.bGenerateBottomFace;
-		OutlineRibbonStyle.HeightOffsetCm = 2.0f;
+		OutlineRibbonStyle.bGenerateBottomFace = false;
+		OutlineRibbonStyle.HeightOffsetCm = (bHasWall && Style.bGenerateTopCap) ? static_cast<float>(WallH + 1.5) : 1.5f;
 		OutlineRibbonStyle.SimplifyToleranceCm = 0.0f;
 		OutlineRibbonStyle.Max3DSubdivisionEdgeLengthCm = Style.Max3DSubdivisionEdgeLengthCm;
 		OutlineRibbonStyle.StartColor = Style.OutlineColor;
 		OutlineRibbonStyle.EndColor = Style.OutlineColor;
 		OutlineRibbonStyle.UVTileLengthCm = Style.UVTileSizeCm;
 
-		// 对净化后的每个独立多边形外环生成无折叠边框并合入 OutOptionalOutlineMeshData
 		for (const FGeneralPolygon2d& GeneralPoly : CleanPolygons)
 		{
 			const TArray<FVector2d>& Outer2D = GeneralPoly.GetOuter().GetVertices();

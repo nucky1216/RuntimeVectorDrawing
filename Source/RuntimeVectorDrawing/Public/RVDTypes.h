@@ -62,6 +62,20 @@ enum class ERVDRibbonEndType : uint8
 	ClosedLoop UMETA(DisplayName = "闭合环形(ClosedLoop)")
 };
 
+/** 条带表面图案样式（驱动内置 M_RVD_RibbonFlow 的 PatternMode，零额外顶点数一键切换） */
+UENUM(BlueprintType)
+enum class ERVDRibbonPatternMode : uint8
+{
+	/** 正向 >>> 流动光效箭头（默认） */
+	FlowChevron = 0 UMETA(DisplayName = "流光箭头(Chevron)"),
+	/** 矩形虚线段（配合 DashRatio 占空比与 AnimSpeed 控制静/动） */
+	Dashed      = 1 UMETA(DisplayName = "矩形虚线(Dashed)"),
+	/** 圆点/胶囊虚点线 */
+	Dotted      = 2 UMETA(DisplayName = "圆点虚线(Dotted)"),
+	/** 通体均匀柔和发光实线带 */
+	Solid       = 3 UMETA(DisplayName = "纯实线带(Solid)")
+};
+
 /** 矢量网格 UV 映射模式 */
 UENUM(BlueprintType)
 enum class ERVDUVMode : uint8
@@ -97,6 +111,22 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	/** Round 圆角模式每弧度的最大圆弧细分顶点数（防止顶点数暴增） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "圆角每弧度最大顶点数", ClampMin = "2.0", ClampMax = "32.0"))
 	float MaxStepsPerRadian = 8.0f;
+
+	/** 中心折线拐角倒圆角半径（cm；>0 时在偏移前先对中心折线做圆弧平滑，实现内外同心平滑圆角；0=保持原尖角折线） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "中心线拐角圆角半径(cm,0关闭)", ClampMin = "0.0", Units = "cm"))
+	float CornerFilletRadiusCm = 0.0f;
+
+	/** 中心折线圆角弧段细分数量 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "中心圆角分段数", ClampMin = "2", ClampMax = "16"))
+	int32 CornerArcSegments = 6;
+
+	/** 条带表面图案样式（流光箭头 / 矩形虚线 / 圆点线 / 纯实线） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "条带线型图案"))
+	ERVDRibbonPatternMode PatternMode = ERVDRibbonPatternMode::FlowChevron;
+
+	/** 虚线/圆点占空比 [0.15..0.88]（仅 Dashed / Dotted 模式下生效） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "虚线占空比", ClampMin = "0.15", ClampMax = "0.88"))
+	float DashRatio = 0.52f;
 
 	/** 从 USplineComponent 采样时的沿线步长（cm） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "Spline采样步长(cm)", ClampMin = "10.0", Units = "cm"))
@@ -240,6 +270,34 @@ struct RUNTIMEVECTORDRAWING_API FRVDPolygonStyle
 	/** 填充面颜色 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon", meta = (DisplayName = "填充面颜色"))
 	FLinearColor FillColor = FLinearColor(0.16f, 0.52f, 0.96f, 0.55f);
+
+	/** 是否生成地面底部填充面（设为 false + WallHeightCm > 0 可呈现纯透明电子光墙围栏） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon", meta = (DisplayName = "生成地面填充面"))
+	bool bGenerateGroundFill = true;
+
+	/** 多边形垂直围墙/全息光幕拉伸高度（cm；<=0 为纯平面多边形，>0 沿净化后的外环与孔洞垂直生成立面围墙） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙拉伸高度(cm,0为纯平面)", ClampMin = "0.0", Units = "cm"))
+	float WallHeightCm = 0.0f;
+
+	/** 当 WallHeightCm > 0 时，是否在围墙顶部生成封闭顶盖（组成完整 3D 多边形柱体） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "生成顶部封闭盖板(带盖)", EditCondition = "WallHeightCm > 0"))
+	bool bGenerateTopCap = false;
+
+	/** 围墙/光幕主色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙颜色", EditCondition = "WallHeightCm > 0"))
+	FLinearColor WallColor = FLinearColor(0.18f, 0.72f, 1.0f, 0.80f);
+
+	/** 围墙自下而上渐变消散指数（参考 PathTracer M_PT_Gradient；值越小上部越实，值越大顶部越柔和透明） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙垂直渐变衰减指数", ClampMin = "0.2", ClampMax = "6.0", EditCondition = "WallHeightCm > 0"))
+	float WallGradientPower = 1.65f;
+
+	/** 围墙垂直扫描光带移动速度（0=静止渐变光墙） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙扫描光带速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "WallHeightCm > 0"))
+	float WallScanSpeed = 0.55f;
+
+	/** 可选自定义围墙材质（留空自动加载插件内置 M_RVD_PolygonWall 垂直渐变光幕材质） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义围墙材质"))
+	TSoftObjectPtr<UMaterialInterface> WallMaterial;
 
 	/** 是否同时生成一圈无折叠高光闭合边框线 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Outline", meta = (DisplayName = "生成闭合边框线"))

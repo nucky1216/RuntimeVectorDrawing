@@ -10,6 +10,7 @@
 class SWidget;
 class UBorder;
 class UButton;
+class UHorizontalBox;
 class UTextBlock;
 class URVDDrawingSubsystem;
 
@@ -46,6 +47,12 @@ private:
 	UFUNCTION() void HandleClickSizeMinus();
 	UFUNCTION() void HandleClickSizePlus();
 	UFUNCTION() void HandleClickToggleThroughWall();
+	UFUNCTION() void HandleClickCycleRibbonPattern();
+	UFUNCTION() void HandleClickToggleRibbonFillet();
+	UFUNCTION() void HandleClickWallHeightMinus();
+	UFUNCTION() void HandleClickWallHeightPlus();
+	UFUNCTION() void HandleClickTogglePolygonTopCap();
+	UFUNCTION() void HandleClickTogglePolygonGroundFill();
 	UFUNCTION() void HandleClickUndo();
 	UFUNCTION() void HandleClickCommit();
 	UFUNCTION() void HandleClickClearAll();
@@ -71,6 +78,14 @@ private:
 	TWeakObjectPtr<UButton> BtnModePipe;
 	TWeakObjectPtr<UButton> BtnModePolygon;
 	TWeakObjectPtr<UButton> BtnThroughWall;
+	TWeakObjectPtr<UHorizontalBox> SubStyleRow;
+	TWeakObjectPtr<UButton> BtnRibbonPattern;
+	TWeakObjectPtr<UButton> BtnRibbonFillet;
+	TWeakObjectPtr<UButton> BtnWallMinus;
+	TWeakObjectPtr<UTextBlock> WallHeightValueText;
+	TWeakObjectPtr<UButton> BtnWallPlus;
+	TWeakObjectPtr<UButton> BtnPolygonTopCap;
+	TWeakObjectPtr<UButton> BtnPolygonGroundFill;
 	TWeakObjectPtr<UTextBlock> SizeValueText;
 	TWeakObjectPtr<UTextBlock> StatusHintText;
 

@@ -74,7 +74,7 @@ bool ARVDVectorShapeActor::RebuildShape()
 		return VectorMeshComp->BuildPipeFromWorldPoints(WorldPoints, PipeStyle, 0);
 
 	case ERVDPrimitiveType::Polygon:
-		return VectorMeshComp->BuildPolygonFromWorldPoints(WorldPoints, PolygonStyle, 0, 1);
+		return VectorMeshComp->BuildPolygonFromWorldPoints(WorldPoints, PolygonStyle, 0, 1, 2, 3);
 
 	default:
 		return false;

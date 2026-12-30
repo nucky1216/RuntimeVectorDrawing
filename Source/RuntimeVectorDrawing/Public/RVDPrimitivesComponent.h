@@ -20,6 +20,7 @@ enum class ERVDBuiltInMaterialSlot : uint8
 	RibbonFlowThroughWall,
 	PipeEnergy,
 	PolygonZone,
+	PolygonWall,
 	POIPulseRing
 };
 
@@ -99,13 +100,15 @@ public:
 		const FRVDPipeStyle& Style,
 		int32 SectionIndex = 0);
 
-	/** 从世界坐标边界点构建无自交多边形面（若启用 bDrawOutline，自动在 OutlineSectionIndex 绘制闭合边框） */
+	/** 从世界坐标边界点构建无自交多边形面（自动支持可选底面、闭合边框、垂直围墙/全息光幕与顶部封盖） */
 	UFUNCTION(BlueprintCallable, Category = "RVD|Polygon", meta = (DisplayName = "从世界点构建多边形面"))
 	bool BuildPolygonFromWorldPoints(
 		const TArray<FVector>& WorldBoundaryPoints,
 		const FRVDPolygonStyle& Style,
 		int32 FillSectionIndex = 0,
-		int32 OutlineSectionIndex = 1);
+		int32 OutlineSectionIndex = 1,
+		int32 WallSectionIndex = 2,
+		int32 TopCapSectionIndex = 3);
 
 	/** 从局部坐标边界点构建无自交多边形面 */
 	UFUNCTION(BlueprintCallable, Category = "RVD|Polygon", meta = (DisplayName = "从局部点构建多边形面"))
@@ -113,7 +116,9 @@ public:
 		const TArray<FVector>& LocalBoundaryPoints,
 		const FRVDPolygonStyle& Style,
 		int32 FillSectionIndex = 0,
-		int32 OutlineSectionIndex = 1);
+		int32 OutlineSectionIndex = 1,
+		int32 WallSectionIndex = 2,
+		int32 TopCapSectionIndex = 3);
 
 	/** 直接提交预构建的 FRVDMeshData 至指定 Section（供高级/批处理调用） */
 	bool CommitMeshDataToSection(
@@ -124,7 +129,9 @@ public:
 		float EmissiveStrength = 1.5f,
 		float Opacity = 0.92f,
 		float AnimSpeed = 1.0f,
-		float ExtraScalarParam = 3.0f);
+		float ExtraScalarParam = 3.0f,
+		float PatternMode = 0.0f,
+		float DashRatio = 0.52f);
 
 	UFUNCTION(BlueprintCallable, Category = "RVD|Mesh", meta = (DisplayName = "清除单个网格段"))
 	void ClearSection(int32 SectionIndex);
@@ -160,7 +167,9 @@ private:
 		float EmissiveStrength,
 		float Opacity,
 		float AnimSpeed,
-		float GridOrWaveScalar);
+		float GridOrGradientScalar,
+		float PatternMode,
+		float DashRatio);
 	void TransformWorldPointsToLocal(TConstArrayView<FVector> WorldPoints, TArray<FVector>& OutLocalPoints) const;
 
 	UPROPERTY(Transient)

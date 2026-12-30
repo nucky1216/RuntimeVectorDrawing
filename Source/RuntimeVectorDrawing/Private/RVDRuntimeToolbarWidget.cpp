@@ -165,6 +165,76 @@ TSharedRef<SWidget> URVDRuntimeToolbarWidget::RebuildWidget()
 		UButton* BtnClose = MakeButton(TEXT("BtnClose"), TEXT("×"), RVDToolbarColors::BtnIdle, 26.0f);
 		BtnClose->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickCloseToolbar);
 
+		// 4.5 二级上下文样式调节行（条带线：线型/倒圆角；多边形面：围墙高度/顶盖/底面，其他模式自动折叠不占空间）
+		UHorizontalBox* ExtraRow = WidgetTree->ConstructWidget<UHorizontalBox>(UHorizontalBox::StaticClass(), TEXT("RVDToolbarSubStyleRow"));
+		MainVBox->AddChildToVerticalBox(ExtraRow);
+		SubStyleRow = ExtraRow;
+
+		auto MakeSubButton = [this, ExtraRow](const TCHAR* Name, const FString& Label, const FLinearColor& BgColor, const float MinWidth = 0.0f) -> UButton*
+		{
+			UButton* Btn = WidgetTree->ConstructWidget<UButton>(UButton::StaticClass(), Name);
+			Btn->SetBackgroundColor(BgColor);
+
+			UTextBlock* Txt = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), *FString::Printf(TEXT("%s_Txt"), Name));
+			Txt->SetText(FText::FromString(Label));
+			Txt->SetColorAndOpacity(FSlateColor(FLinearColor(0.96f, 0.98f, 1.0f, 1.0f)));
+			FSlateFontInfo FontInfo = Txt->GetFont();
+			FontInfo.Size = 9;
+			Txt->SetFont(FontInfo);
+			Btn->SetContent(Txt);
+
+			if (MinWidth > 0.0f)
+			{
+				USizeBox* SB = WidgetTree->ConstructWidget<USizeBox>(USizeBox::StaticClass(), *FString::Printf(TEXT("%s_Box"), Name));
+				SB->SetMinDesiredWidth(MinWidth);
+				SB->SetContent(Btn);
+				if (UHorizontalBoxSlot* Slot = ExtraRow->AddChildToHorizontalBox(SB))
+				{
+					Slot->SetPadding(FMargin(2.0f, 4.0f, 2.0f, 2.0f));
+					Slot->SetVerticalAlignment(VAlign_Center);
+				}
+			}
+			else if (UHorizontalBoxSlot* Slot = ExtraRow->AddChildToHorizontalBox(Btn))
+			{
+				Slot->SetPadding(FMargin(2.0f, 4.0f, 2.0f, 2.0f));
+				Slot->SetVerticalAlignment(VAlign_Center);
+			}
+			return Btn;
+		};
+
+		BtnRibbonPattern = MakeSubButton(TEXT("BtnRibbonPattern"), TEXT("线型:流光箭头"), RVDToolbarColors::BtnAction);
+		BtnRibbonPattern->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickCycleRibbonPattern);
+
+		BtnRibbonFillet = MakeSubButton(TEXT("BtnRibbonFillet"), TEXT("圆角:关"), RVDToolbarColors::BtnAction);
+		BtnRibbonFillet->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickToggleRibbonFillet);
+
+		BtnWallMinus = MakeSubButton(TEXT("BtnWallMinus"), TEXT("墙-"), RVDToolbarColors::BtnAction, 30.0f);
+		BtnWallMinus->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickWallHeightMinus);
+
+		UTextBlock* WallTxt = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("WallHeightValText"));
+		WallTxt->SetText(FText::FromString(TEXT("围墙 0cm")));
+		WallTxt->SetColorAndOpacity(FSlateColor(FLinearColor(0.82f, 0.92f, 1.0f, 1.0f)));
+		{
+			FSlateFontInfo FontInfo = WallTxt->GetFont();
+			FontInfo.Size = 9;
+			WallTxt->SetFont(FontInfo);
+		}
+		if (UHorizontalBoxSlot* WallSlot = ExtraRow->AddChildToHorizontalBox(WallTxt))
+		{
+			WallSlot->SetPadding(FMargin(5.0f, 4.0f, 5.0f, 2.0f));
+			WallSlot->SetVerticalAlignment(VAlign_Center);
+		}
+		WallHeightValueText = WallTxt;
+
+		BtnWallPlus = MakeSubButton(TEXT("BtnWallPlus"), TEXT("墙+"), RVDToolbarColors::BtnAction, 30.0f);
+		BtnWallPlus->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickWallHeightPlus);
+
+		BtnPolygonTopCap = MakeSubButton(TEXT("BtnPolygonTopCap"), TEXT("顶盖:关"), RVDToolbarColors::BtnAction);
+		BtnPolygonTopCap->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickTogglePolygonTopCap);
+
+		BtnPolygonGroundFill = MakeSubButton(TEXT("BtnPolygonGroundFill"), TEXT("底面:开"), RVDToolbarColors::BtnActive);
+		BtnPolygonGroundFill->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickTogglePolygonGroundFill);
+
 		// 5. 底部实时操作提示与量测状态行
 		UTextBlock* HintTxt = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("RVDStatusHint"));
 		HintTxt->SetColorAndOpacity(FSlateColor(FLinearColor(0.74f, 0.85f, 0.96f, 0.95f)));
@@ -270,6 +340,95 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 		}
 	}
 
+	if (SubStyleRow.IsValid())
+	{
+		const bool bShowRibbonSub = (Mode == ERVDDrawToolMode::Ribbon);
+		const bool bShowPolySub = (Mode == ERVDDrawToolMode::Polygon);
+		SubStyleRow->SetVisibility((bShowRibbonSub || bShowPolySub) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+
+		const ESlateVisibility RibbonVis = bShowRibbonSub ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+		const ESlateVisibility PolyVis = bShowPolySub ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+
+		if (BtnRibbonPattern.IsValid())
+		{
+			BtnRibbonPattern->SetVisibility(RibbonVis);
+			if (Sub && bShowRibbonSub)
+			{
+				const TCHAR* PatternLabel = TEXT("线型:流光箭头");
+				switch (Sub->GetActiveRibbonStyle().PatternMode)
+				{
+				case ERVDRibbonPatternMode::Dashed: PatternLabel = TEXT("线型:虚线段"); break;
+				case ERVDRibbonPatternMode::Dotted: PatternLabel = TEXT("线型:圆点线"); break;
+				case ERVDRibbonPatternMode::Solid:  PatternLabel = TEXT("线型:纯实线"); break;
+				case ERVDRibbonPatternMode::FlowChevron:
+				default:                            PatternLabel = TEXT("线型:流光箭头"); break;
+				}
+				if (UTextBlock* Txt = Cast<UTextBlock>(BtnRibbonPattern->GetContent()))
+				{
+					Txt->SetText(FText::FromString(PatternLabel));
+				}
+			}
+		}
+
+		if (BtnRibbonFillet.IsValid())
+		{
+			BtnRibbonFillet->SetVisibility(RibbonVis);
+			if (Sub && bShowRibbonSub)
+			{
+				const float FilletR = Sub->GetActiveRibbonStyle().CornerFilletRadiusCm;
+				const bool bFilletOn = (FilletR > 1.0f);
+				BtnRibbonFillet->SetBackgroundColor(bFilletOn ? RVDToolbarColors::BtnActive : RVDToolbarColors::BtnAction);
+				if (UTextBlock* Txt = Cast<UTextBlock>(BtnRibbonFillet->GetContent()))
+				{
+					Txt->SetText(FText::FromString(bFilletOn
+						? FString::Printf(TEXT("圆角:%.0fcm"), FilletR)
+						: TEXT("圆角:关")));
+				}
+			}
+		}
+
+		if (BtnWallMinus.IsValid()) { BtnWallMinus->SetVisibility(PolyVis); }
+		if (BtnWallPlus.IsValid()) { BtnWallPlus->SetVisibility(PolyVis); }
+		if (WallHeightValueText.IsValid())
+		{
+			WallHeightValueText->SetVisibility(PolyVis);
+			if (Sub && bShowPolySub)
+			{
+				const float WallH = Sub->GetActivePolygonStyle().WallHeightCm;
+				WallHeightValueText->SetText(FText::FromString(WallH > 1.0f
+					? FString::Printf(TEXT("围墙 %.0fcm"), WallH)
+					: TEXT("围墙 关(平面)")));
+			}
+		}
+		if (BtnPolygonTopCap.IsValid())
+		{
+			BtnPolygonTopCap->SetVisibility(PolyVis);
+			if (Sub && bShowPolySub)
+			{
+				const FRVDPolygonStyle& Poly = Sub->GetActivePolygonStyle();
+				const bool bCapOn = (Poly.WallHeightCm > 1.0f && Poly.bGenerateTopCap);
+				BtnPolygonTopCap->SetBackgroundColor(bCapOn ? RVDToolbarColors::BtnActive : RVDToolbarColors::BtnAction);
+				if (UTextBlock* Txt = Cast<UTextBlock>(BtnPolygonTopCap->GetContent()))
+				{
+					Txt->SetText(FText::FromString(bCapOn ? TEXT("顶盖:开") : TEXT("顶盖:关")));
+				}
+			}
+		}
+		if (BtnPolygonGroundFill.IsValid())
+		{
+			BtnPolygonGroundFill->SetVisibility(PolyVis);
+			if (Sub && bShowPolySub)
+			{
+				const bool bFillOn = Sub->GetActivePolygonStyle().bGenerateGroundFill;
+				BtnPolygonGroundFill->SetBackgroundColor(bFillOn ? RVDToolbarColors::BtnActive : RVDToolbarColors::BtnAction);
+				if (UTextBlock* Txt = Cast<UTextBlock>(BtnPolygonGroundFill->GetContent()))
+				{
+					Txt->SetText(FText::FromString(bFillOn ? TEXT("底面:开") : TEXT("底面:关")));
+				}
+			}
+		}
+	}
+
 	if (StatusHintText.IsValid())
 	{
 		const int32 TotalCount = Sub ? Sub->GetDrawnItemCount() : 0;
@@ -320,6 +479,7 @@ void URVDRuntimeToolbarWidget::ApplyActivePresetColor(const FLinearColor& NewCol
 
 	FRVDPolygonStyle Poly = Sub->GetActivePolygonStyle();
 	Poly.FillColor = FLinearColor(NewColor.R, NewColor.G, NewColor.B, 0.42f);
+	Poly.WallColor = FLinearColor(NewColor.R, NewColor.G, NewColor.B, 0.78f);
 	Poly.OutlineColor = NewColor;
 	Sub->SetActivePolygonStyle(Poly);
 
@@ -395,6 +555,87 @@ void URVDRuntimeToolbarWidget::HandleClickToggleThroughWall()
 		FRVDRibbonStyle Style = Sub->GetActiveRibbonStyle();
 		Style.bThroughWall = !Style.bThroughWall;
 		Sub->SetActiveRibbonStyle(Style);
+		RefreshVisualState();
+	}
+}
+
+void URVDRuntimeToolbarWidget::HandleClickCycleRibbonPattern()
+{
+	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
+	{
+		FRVDRibbonStyle Style = Sub->GetActiveRibbonStyle();
+		const uint8 NextMode = (static_cast<uint8>(Style.PatternMode) + 1u) % 4u;
+		Style.PatternMode = static_cast<ERVDRibbonPatternMode>(NextMode);
+		Sub->SetActiveRibbonStyle(Style);
+		RefreshVisualState();
+	}
+}
+
+void URVDRuntimeToolbarWidget::HandleClickToggleRibbonFillet()
+{
+	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
+	{
+		FRVDRibbonStyle Style = Sub->GetActiveRibbonStyle();
+		Style.CornerFilletRadiusCm = (Style.CornerFilletRadiusCm > 1.0f) ? 0.0f : 180.0f;
+		Sub->SetActiveRibbonStyle(Style);
+		RefreshVisualState();
+	}
+}
+
+void URVDRuntimeToolbarWidget::HandleClickWallHeightMinus()
+{
+	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
+	{
+		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
+		Style.WallHeightCm = FMath::Max(0.0f, Style.WallHeightCm - 120.0f);
+		if (Style.WallHeightCm <= 1.0f)
+		{
+			Style.bGenerateGroundFill = true;
+		}
+		Sub->SetActivePolygonStyle(Style);
+		RefreshVisualState();
+	}
+}
+
+void URVDRuntimeToolbarWidget::HandleClickWallHeightPlus()
+{
+	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
+	{
+		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
+		Style.WallHeightCm = FMath::Min(2400.0f, Style.WallHeightCm + 120.0f);
+		Sub->SetActivePolygonStyle(Style);
+		RefreshVisualState();
+	}
+}
+
+void URVDRuntimeToolbarWidget::HandleClickTogglePolygonTopCap()
+{
+	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
+	{
+		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
+		Style.bGenerateTopCap = !Style.bGenerateTopCap;
+		// 开启顶盖时若当前未拉伸围墙，自动给出默认 240cm 围墙高度便于即时看见 3D 带盖柱体
+		if (Style.bGenerateTopCap && Style.WallHeightCm <= 1.0f)
+		{
+			Style.WallHeightCm = 240.0f;
+		}
+		Sub->SetActivePolygonStyle(Style);
+		RefreshVisualState();
+	}
+}
+
+void URVDRuntimeToolbarWidget::HandleClickTogglePolygonGroundFill()
+{
+	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
+	{
+		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
+		Style.bGenerateGroundFill = !Style.bGenerateGroundFill;
+		// 仅关闭地面填充时若没有围墙则自动拉起 240cm 围墙，避免整个多边形变空不可见
+		if (!Style.bGenerateGroundFill && Style.WallHeightCm <= 1.0f)
+		{
+			Style.WallHeightCm = 240.0f;
+		}
+		Sub->SetActivePolygonStyle(Style);
 		RefreshVisualState();
 	}
 }

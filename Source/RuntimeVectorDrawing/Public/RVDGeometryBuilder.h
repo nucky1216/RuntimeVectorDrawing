@@ -57,10 +57,18 @@ public:
 		const FRVDPipeStyle& Style,
 		FRVDMeshData& OutMeshData);
 
-	/** 3) 构建无自交多边形面网格（自动处理凹多边形与交叉自交边），可选同步输出闭合无折叠边框网格 */
+	/**
+	 * 3) 构建无自交多边形面网格（自动处理凹多边形与交叉自交边）：
+	 * - OutFillMeshData：地面填充面网格（即使 bGenerateGroundFill == false 仍会写入净面积/周长统计）；
+	 * - OutOptionalOutlineMeshData：可选无折叠闭合高光边框网格（bDrawOutline）；
+	 * - OutOptionalWallMeshData：可选垂直拉伸围墙/全息光幕立面网格（WallHeightCm > 0）；
+	 * - OutOptionalTopCapMeshData：可选顶部封闭盖板网格（WallHeightCm > 0 && bGenerateTopCap）。
+	 */
 	static bool BuildPolygonMesh(
 		TConstArrayView<FVector> BoundaryPoints,
 		const FRVDPolygonStyle& Style,
 		FRVDMeshData& OutFillMeshData,
-		FRVDMeshData* OutOptionalOutlineMeshData = nullptr);
+		FRVDMeshData* OutOptionalOutlineMeshData = nullptr,
+		FRVDMeshData* OutOptionalWallMeshData = nullptr,
+		FRVDMeshData* OutOptionalTopCapMeshData = nullptr);
 };

@@ -2,7 +2,7 @@
 
 `RuntimeVectorDrawing` 是一个**零业务耦合、可跨项目直接移植**的 Unreal Engine 5.3 运行时与编辑期 3D 矢量标绘插件。
 
-插件内置四大核心标绘能力——**POI 点位图标**、**无折叠宽条带线**、**防扭转 3D 管道线**、**无自交多边形面**，提供**零入侵运行时鼠标交互绘制子系统**、**开箱即用的悬浮测试工具栏**以及 **5 套自包含流光/全息材质资产**。
+插件内置四大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形**，提供**零入侵运行时鼠标交互绘制子系统**、**开箱即用的悬浮测试工具栏**以及 **6 套自包含流光/全息材质资产**。
 
 ---
 
@@ -10,9 +10,9 @@
 
 | 能力模块 | 核心算法与特性 | 典型场景 |
 | :--- | :--- | :--- |
-| **无折叠条带线（Ribbon）** | 基于 UE 5.3 内置 **Clipper2 扫描线偏移 + 约束 Delaunay 三角化（CDT）**，按任意宽度自动计算拐角折叠交点并剪除自交环（含 30° 发卡弯与“8 字形”全局自交）；支持末端一体化布尔并集方向箭头、3D 坡度/拱高还原与沿线流光 UV | 车辆 OD 轨迹线、导航路线、动态流向走廊、高亮边框 |
-| **3D 管道线（Pipe）** | **拐角自适应 3D 圆弧倒角（Fillet）** 防止宽管弯头内侧折叠 + **Bishop 平行传输标架（Parallel Transport）** 消除垂直爬升与空间弯管的万向锁拧麻花；支持两端封闭圆帽与 Fresnel 立体发光管壁 | 地下综合管廊、能源/电力管线、3D 空间导管 |
-| **多边形面（Polygon）** | **Clipper2 `PolygonsUnion` 自交净化 + CDT 三角化**，鼠标随意绘制凹多边形甚至交叉“蝴蝶结”边也能稳定成面；自动输出精确**净面积（m²）与周长（cm）**，可选联动生成无折叠闭合高光边框 | 区域框选、电子围栏、规划地块高亮、拥堵热区 |
+| **无折叠条带线（Ribbon）** | 基于 UE 5.3 内置 **Clipper2 扫描线偏移 + 约束 Delaunay 三角化（CDT）**，按任意宽度自动计算拐角折叠交点并剪除自交环（含 30° 发卡弯与“8 字形”全局自交）；支持**中心折线倒圆角（`CornerFilletRadiusCm`）**、4 种内置线型（**流光箭头 / 矩形虚线 / 圆点虚线 / 纯实线**）、末端一体化布尔并集箭头与 3D 坡度/拱高还原 | 车辆 OD 轨迹线、导航路线、动态流向走廊、虚线引导带、高亮边框 |
+| **3D 管道线（Pipe）** | **拐角自适应 3D 圆弧倒角（Fillet）** 防止宽管弯头内侧折叠 + **Bishop 平行传输标架（Parallel Transport）** 消除垂直爬升与空间弯管的万向锁拧麻花；支持两端封闭圆帽与 Fresnel 立体发光管壁 | 地下综合管廊、能源/电力管线、3D 空间导管、3D OD 立体光管 |
+| **多边形面 / 3D 围墙（Polygon）** | **Clipper2 `PolygonsUnion` 自交净化 + CDT 三角化**，鼠标随意绘制凹多边形甚至交叉“蝴蝶结”边也能稳定成面；自动输出精确**净面积（m²）与周长（cm）**；支持**垂直拉伸 3D 围墙/渐变全息光幕（`WallHeightCm > 0`）**、**顶部封闭盖板（`bGenerateTopCap`）**、可开关地面填充（纯电子围栏模式）与无折叠闭合高光边框 | 区域框选、电子光幕围栏、3D 建筑体块、规划地块高亮、拥堵热区 |
 | **POI 点位图标（POI）** | 地面 SDF 雷达脉冲波纹圆盘 + 竖向导引柱 + 屏幕空间自适应图标/标题/副标题标牌（零蓝图依赖开箱即显，支持自定义 `UTexture2D` 与自定义 `UUserWidget`），支持点击回调 | 兴趣点标注、交通枢纽标牌、事件告警信标 |
 | **运行时鼠标动态绘制** | `URVDDrawingSubsystem` 内置零入侵 Slate 输入预处理器，无需改造现有 `PlayerController` 即可实现**实时橡皮筋预览、左键落点、右键短按完成（长按拖拽仍可自由旋转视角）、撤销点、自动避让 UI 按钮** | 沙盘标绘、运行时路径规划、调试测量工具 |
 
@@ -30,7 +30,7 @@
   - `RuntimeVectorDrawingEditor`（`Editor`）：仅包含内置材质程序化烘焙 Commandlet，打包时自动剔除。
 
 ### 2.2 移植到其他 UE 5.3 项目
-1. 将整个 `Plugins/RuntimeVectorDrawing/` 目录拷贝到目标项目的 `Plugins/` 下（包含 `Content/Materials/` 中已烘焙好的 5 套 `.uasset` 材质）。
+1. 将整个 `Plugins/RuntimeVectorDrawing/` 目录拷贝到目标项目的 `Plugins/` 下（包含 `Content/Materials/` 中已烘焙好的 6 套 `.uasset` 材质）。
 2. 在目标项目的 `.uproject` 中启用依赖插件：
    ```json
    "Plugins": [
@@ -70,6 +70,8 @@ RVD.Clear          # 清空当前世界中所有运行时已绘制的图元
 | **`Esc`** | 取消当前未完成的草稿并退出回指针模式 |
 
 > **UI 防误触机制**：鼠标悬停或点击工具栏面板及其他可见 HUD 按钮时，绘制系统自动放行事件，不会穿透在背后场景中误落控制点。
+>
+> **工具栏快捷样式切换**：切换到「条带线」模式时自动展开二级样式条，可一键循环 **流光箭头 / 虚线段 / 圆点线 / 纯实线** 并开关 **中心线圆角**；切换到「多边形面」模式时自动展开 **围墙高度（`墙-` / `墙+`）**、**顶盖（开/关）** 与 **底面（开/关）** 开关，所见即所得实时预览。
 
 ---
 
@@ -98,14 +100,17 @@ void SpawnDemoVectors(const UObject* WorldContext)
     URVDDrawingSubsystem* DrawSub = URVDDrawingSubsystem::Get(WorldContext);
     if (!DrawSub) return;
 
-    // 1) 生成无折叠宽条带线（支持急弯任意拉宽不穿模）
+    // 1) 生成无折叠宽条带线（支持急弯任意拉宽不穿模 + 中心线倒圆角 + 多线型切换）
     FRVDRibbonStyle RibbonStyle;
     RibbonStyle.WidthCm = 320.0f;
     RibbonStyle.JoinType = ERVDRibbonJoinType::Round;
+    RibbonStyle.CornerFilletRadiusCm = 180.0f;                 // 可选中心折线平滑倒圆角
+    RibbonStyle.PatternMode = ERVDRibbonPatternMode::Dashed;   // FlowChevron / Dashed / Dotted / Solid
+    RibbonStyle.DashRatio = 0.52f;
     RibbonStyle.bEnableEndArrowHead = true;
     RibbonStyle.StartColor = FLinearColor(0.12f, 0.56f, 0.96f, 1.0f);
     RibbonStyle.EndColor = FLinearColor(0.08f, 0.85f, 0.72f, 1.0f);
-    RibbonStyle.AnimSpeed = 1.2f;
+    RibbonStyle.AnimSpeed = 1.2f;                              // 设为 0.0f 即静止虚线/实线
     const FGuid RibbonId = DrawSub->SpawnRibbon(
         { FVector(0, 0, 14), FVector(1200, 0, 14), FVector(1200, 1200, 14) },
         RibbonStyle,
@@ -120,9 +125,13 @@ void SpawnDemoVectors(const UObject* WorldContext)
         PipeStyle,
         false);
 
-    // 3) 生成自交安全的多边形面（带高光闭合边框）
+    // 3) 生成自交安全的多边形面（支持垂直拉伸 3D 光幕围墙 + 可选顶盖 + 高光闭合边框）
     FRVDPolygonStyle PolyStyle;
     PolyStyle.FillColor = FLinearColor(0.16f, 0.52f, 0.96f, 0.42f);
+    PolyStyle.bGenerateGroundFill = true;                      // 设为 false 仅留电子围墙
+    PolyStyle.WallHeightCm = 240.0f;                           // >0 自动沿外环与孔洞垂直拉伸围墙
+    PolyStyle.bGenerateTopCap = true;                          // 开启顶部封闭盖板组成完整 3D 多边形柱体
+    PolyStyle.WallColor = FLinearColor(0.18f, 0.72f, 1.0f, 0.80f);
     PolyStyle.bDrawOutline = true;
     PolyStyle.OutlineWidthCm = 24.0f;
     const FGuid PolyId = DrawSub->SpawnPolygon(
@@ -147,7 +156,7 @@ void SpawnDemoVectors(const UObject* WorldContext)
 // 在任意 Section 绘制不同形态图元（内部按 Section 缓存复用 MID，零每帧材质分配）
 VectorMeshComp->BuildRibbonFromSpline(MySpline, RibbonStyle, /*SectionIndex=*/ 0);
 VectorMeshComp->BuildPipeFromWorldPoints(PipeWorldPts, PipeStyle, /*SectionIndex=*/ 1);
-VectorMeshComp->BuildPolygonFromWorldPoints(PolyBoundaryPts, PolyStyle, /*FillSection=*/ 2, /*OutlineSection=*/ 3);
+VectorMeshComp->BuildPolygonFromWorldPoints(PolyBoundaryPts, PolyStyle, /*FillSection=*/ 2, /*OutlineSection=*/ 3, /*WallSection=*/ 4, /*TopCapSection=*/ 5);
 ```
 
 #### 4. 纯离线/多线程几何构建（零 UWorld / Actor 依赖）
@@ -158,7 +167,7 @@ VectorMeshComp->BuildPolygonFromWorldPoints(PolyBoundaryPts, PolyStyle, /*FillSe
 - `FRVDGeometryBuilder::BuildFilletedPolyline3D(...)`
 - `FRVDGeometryBuilder::BuildRibbonMesh(ControlPoints, RibbonStyle, OutMeshData)`
 - `FRVDGeometryBuilder::BuildPipeMesh(ControlPoints, PipeStyle, OutMeshData)`
-- `FRVDGeometryBuilder::BuildPolygonMesh(BoundaryPoints, PolygonStyle, OutFillData, &OutOutlineData)`
+- `FRVDGeometryBuilder::BuildPolygonMesh(BoundaryPoints, PolygonStyle, OutFillData, &OutOutlineData, &OutWallData, &OutTopCapData)`
 
 ---
 
@@ -177,7 +186,7 @@ flowchart TD
     end
 
     subgraph Editor["RuntimeVectorDrawingEditor (Editor 模块)"]
-        Cmd["URVDMaterialAssetsBuilderCommandlet\n程序化烘焙 5 套内置材质资产"]
+        Cmd["URVDMaterialAssetsBuilderCommandlet\n程序化烘焙 6 套内置材质资产"]
     end
 
     subgraph Biz["业务插件示例 (TrafficSIm)"]
@@ -205,32 +214,34 @@ flowchart TD
 | [RVDVectorShapeActor.h](Source/RuntimeVectorDrawing/Public/RVDVectorShapeActor.h) | `ARVDVectorShapeActor` | 可在编辑器直接拖放拉点的 Spline 条带/管道/面容器 |
 | [RVDDrawingSubsystem.h](Source/RuntimeVectorDrawing/Public/RVDDrawingSubsystem.h) | `URVDDrawingSubsystem` | 世界级标绘管理子系统与运行时鼠标动态绘制状态机 |
 | [RVDRuntimeToolbarWidget.h](Source/RuntimeVectorDrawing/Public/RVDRuntimeToolbarWidget.h) | `URVDRuntimeToolbarWidget` | 轻量级纯 C++ 运行时测试绘制工具栏 |
-| [RVDMaterialAssetsBuilderCommandlet.h](Source/RuntimeVectorDrawingEditor/Public/RVDMaterialAssetsBuilderCommandlet.h) | `URVDMaterialAssetsBuilderCommandlet` | 一键程序化生成/更新 5 套内置材质资产 |
+| [RVDMaterialAssetsBuilderCommandlet.h](Source/RuntimeVectorDrawingEditor/Public/RVDMaterialAssetsBuilderCommandlet.h) | `URVDMaterialAssetsBuilderCommandlet` | 一键程序化生成/更新 6 套内置材质资产 |
 
 ---
 
 ## 5. 内置材质体系与自定义换肤
 
-插件在 `/RuntimeVectorDrawing/Materials/` 下内置了 **5 套零外部贴图依赖的程序化发光材质**（全套采用 `BLEND_Translucent + MSM_Unlit + MTP_BeforeDOF` 进入主 TAA 亚像素去抖抗锯齿管线，配合组件侧禁用 Lumen GI / 光追追踪与柔和无陡崖波形，在日景强光、夜景暗光及 UE 5.3 TAA + Lumen 环境下均保持稳定清晰不闪烁）：
+插件在 `/RuntimeVectorDrawing/Materials/` 下内置了 **6 套零外部贴图依赖的程序化发光材质**（全套采用 `BLEND_Translucent + MSM_Unlit + MTP_BeforeDOF` 进入主 TAA 亚像素去抖抗锯齿管线，配合组件侧禁用 Lumen GI / 光追追踪与柔和无陡崖波形，在日景强光、夜景暗光及 UE 5.3 TAA + Lumen 环境下均保持稳定清晰不闪烁）：
 
 | 内置资产路径 | 默认用途 | 关键渲染属性 | 可驱动动态参数 |
 | :--- | :--- | :--- | :--- |
-| `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow` | 条带线默认流光箭头 | `TwoSided = true`，`MTP_BeforeDOF`（TAA 去抖），正向 `>>>` 柔和 SDF 流光箭头 + 边缘羽化 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV`、`BaseFillRatio`、`EdgeSoftness` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow` | 条带线默认多样式材质 | `TwoSided = true`，`MTP_BeforeDOF`（TAA 去抖），按 `PatternMode` 零开销切换正向 `>>>` 流光箭头 / 矩形虚线 / 圆点线 / 柔和实线带 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV`、`BaseFillRatio`、`EdgeSoftness`、`PatternMode`、`DashRatio` |
 | `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall` | 透视穿墙条带线（`bThroughWall = true`） | 同上，额外开启 `bDisableDepthTest = true` 穿透遮挡物显示 | 同上 |
 | `/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy` | 3D 管道线默认材质 | `TwoSided = false`，`MTP_BeforeDOF`，Fresnel 管壁立体轮廓光 + 沿管轴向流动脉冲环 | `Color`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV` |
-| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone` | 多边形面半透填充 | `TwoSided = true`，`MTP_BeforeDOF`，`fwidth` 抗锯齿科技细网格 + 柔和半透不遮路面 | `Color`、`EmissiveStrength`、`Opacity`、`GridDensity` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone` | 多边形面/顶盖半透填充 | `TwoSided = true`，`MTP_BeforeDOF`，`fwidth` 抗锯齿科技细网格 + 柔和半透不遮路面 | `Color`、`EmissiveStrength`、`Opacity`、`GridDensity` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall` | 多边形 3D 围墙 / 全息光幕 | `TwoSided = true`，`MTP_BeforeDOF`，亮底边 + 自下而上渐变消散 + 可调上升扫描光带 | `Color`、`EmissiveStrength`、`Opacity`、`GradientPower`、`ScanSpeed` |
 | `/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing` | POI 地面脉冲圆盘 | `TwoSided = true`，`MTP_BeforeDOF`，纯 SDF 中心实点 + 固定内圈 + 双波周期扩散雷达环 | `Color`、`EmissiveStrength`、`Opacity`、`WaveSpeed` |
 
 ### 5.1 自定义替换材质与 UV 约定
-在任意 Style 结构体（`FRVDRibbonStyle::CustomMaterial`、`FRVDPipeStyle::CustomMaterial`、`FRVDPolygonStyle::FillMaterial`、`FRVDPOIStyle::CustomPulseRingMaterial`）或 `URVDVectorMeshComponent::DefaultMaterialOverride` 指定自定义材质即可覆盖默认外观：
+在任意 Style 结构体（`FRVDRibbonStyle::CustomMaterial`、`FRVDPipeStyle::CustomMaterial`、`FRVDPolygonStyle::FillMaterial`、`FRVDPolygonStyle::WallMaterial`、`FRVDPOIStyle::CustomPulseRingMaterial`）或 `URVDVectorMeshComponent::DefaultMaterialOverride` 指定自定义材质即可覆盖默认外观：
 - **UV 约定**：
   - 条带线（`AlongPathTiled`）：`UV.x` = 沿线弧长 / `UVTileLengthCm`（从起点向终点递增），`UV.y` = 跨条带宽度 `[0, 1]`（中轴线为 `0.5`）。
   - 3D 管道线：`UV.x` = 沿管弧长 / `UVTileLengthCm`，`UV.y` = 环向截面 `[0, 1]`。
-  - 多边形面：`UV.xy` = 平面坐标 / `UVTileSizeCm`。
-- **顶点色约定**：网格同时写入 `VertexColors`（支持 `StartColor -> EndColor` 沿线平滑渐变），同时组件会自动尝试驱动材质上的 `Color`、`EmissiveColor`、`BaseColor`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`GridDensity`、`WaveSpeed` 参数（参数不存在时自动静默忽略）。
+  - 多边形底面/顶盖：`UV.xy` = 平面坐标 / `UVTileSizeCm`。
+  - 多边形围墙立面：`UV.x` = 沿多边形周长 / `UVTileSizeCm`，`UV.y` = 墙体高度归一化进度（`0` 为地面底边，`1` 为墙顶边缘）。
+- **顶点色约定**：网格同时写入 `VertexColors`（支持 `StartColor -> EndColor` 沿线平滑渐变），同时组件会自动尝试驱动材质上的 `Color`、`EmissiveColor`、`BaseColor`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`PatternMode`、`DashRatio`、`GridDensity`、`GradientPower`、`ScanSpeed`、`WaveSpeed` 参数（参数不存在时自动静默忽略）。
 
 ### 5.2 一键重新烘焙内置材质资产
-如果修改了 `RVDMaterialAssetsBuilderCommandlet.cpp` 中的着色逻辑或默认参数，可执行以下命令行重新生成 5 套 `.uasset`：
+如果修改了 `RVDMaterialAssetsBuilderCommandlet.cpp` 中的着色逻辑或默认参数，可执行以下命令行重新生成 6 套 `.uasset`：
 ```powershell
 & "<UE_5.3_DIR>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectPath>.uproject" -run=RVDMaterialAssetsBuilder -unattended -nop4 -nosplash -NullRHI
 ```
@@ -251,10 +262,12 @@ flowchart TD
   - `RVD_DrawingSubsystemPreviewTick`
 
 ### 6.2 自动化测试回归
-插件内置 5 项覆盖几何无折叠、3D 外法线、自交多边形面积精度、运行时状态机及内置材质属性的自动化用例（位于 `Source/RuntimeVectorDrawing/Private/Tests/RVDGeometryAndDrawingTest.cpp`）：
+插件内置 7 项覆盖几何无折叠、中心线圆角与多线型、3D 管道外法线、自交多边形面积精度、3D 围墙与顶盖拉伸、运行时状态机及 6 套内置材质属性的自动化用例（位于 `Source/RuntimeVectorDrawing/Private/Tests/RVDGeometryAndDrawingTest.cpp`）：
 - `RuntimeVectorDrawing.Geometry.RibbonFoldFreeHairpinAndSelfIntersect`
+- `RuntimeVectorDrawing.Geometry.RibbonFilletAndPatternModes`
 - `RuntimeVectorDrawing.Geometry.PipeFilletAndBishopFrameOutwardNormals`
 - `RuntimeVectorDrawing.Geometry.PolygonSelfIntersectBowtieAndConcave`
+- `RuntimeVectorDrawing.Geometry.PolygonExtrudedWallAndTopCap`
 - `RuntimeVectorDrawing.Runtime.DrawingSubsystemSessionLifecycle`
 - `RuntimeVectorDrawing.Assets.BuiltInPathTracerStyleMaterialsValid`
 
