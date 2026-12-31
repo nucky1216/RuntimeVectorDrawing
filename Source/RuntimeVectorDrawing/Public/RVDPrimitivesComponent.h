@@ -26,6 +26,11 @@ enum class ERVDBuiltInMaterialSlot : uint8
 	RibbonDashDot,
 	RibbonSymbolArray,
 	RibbonSlimArrow,
+	RibbonHollowOutline,
+	RibbonOccludedXRay,
+	RibbonTransverseTicks,
+	RibbonCyberHexStream,
+	RibbonHoloDataStream,
 	PipeEnergy,
 	PipeEnergyHelix,
 	PolygonZone,
@@ -173,7 +178,9 @@ public:
 		float CornerBeamStrength = 0.0f,
 		float CornerBeamWidthCm = 32.0f,
 		float EndFadeRatio = 0.0f,
-		float NodeRadiusCm = 32.0f);
+		float NodeRadiusCm = 32.0f,
+		const FLinearColor& OccludedColor = FLinearColor(0.10f, 0.94f, 0.58f, 0.85f),
+		float CapMarksEncoded = 0.0f);
 
 	UFUNCTION(BlueprintCallable, Category = "RVD|Mesh", meta = (DisplayName = "清除单个网格段"))
 	void ClearSection(int32 SectionIndex);
@@ -234,7 +241,9 @@ private:
 		float CornerBeamStrength,
 		float CornerBeamWidthCm,
 		float EndFadeRatio,
-		float NodeRadiusCm);
+		float NodeRadiusCm,
+		const FLinearColor& OccludedColor,
+		float CapMarksEncoded);
 	void TransformWorldPointsToLocal(TConstArrayView<FVector> WorldPoints, TArray<FVector>& OutLocalPoints) const;
 
 	UPROPERTY(Transient)

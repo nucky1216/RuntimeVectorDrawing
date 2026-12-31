@@ -13,6 +13,7 @@
 #include "RVDJsonBlueprintLibrary.h"
 #include "RVDMaterialPresetLibrary.h"
 #include "RVDPOIActor.h"
+#include "RVDPathUtilityLibrary.h"
 #include "RVDPrimitivesComponent.h"
 #include "RVDVectorShapeActor.h"
 #include "Serialization/JsonReader.h"
@@ -475,7 +476,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 {
-	const TCHAR* ExpectedPaths[22] = {
+	const TCHAR* ExpectedPaths[27] = {
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_LaserPulse.M_RVD_RibbonFlow_LaserPulse"),
@@ -486,6 +487,11 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_DashDot.M_RVD_Ribbon_DashDot"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SymbolArray.M_RVD_Ribbon_SymbolArray"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SlimArrow.M_RVD_Ribbon_SlimArrow"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_HollowOutline.M_RVD_Ribbon_HollowOutline"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_OccludedXRay.M_RVD_Ribbon_OccludedXRay"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_TransverseTicks.M_RVD_Ribbon_TransverseTicks"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CyberHexStream.M_RVD_Ribbon_CyberHexStream"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_HoloDataStream.M_RVD_Ribbon_HoloDataStream"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy_Helix.M_RVD_PipeEnergy_Helix"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone"),
@@ -551,9 +557,19 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 				TestTrue(TEXT("雷达扫描面材质应暴露 AnimSpeed 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("AnimSpeed")), Val));
 				TestTrue(TEXT("雷达扫描面材质应暴露 GridDensity 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GridDensity")), Val));
 			}
-			if (FCString::Strstr(Path, TEXT("ThroughWall")) != nullptr)
+			if (FCString::Strstr(Path, TEXT("ThroughWall")) != nullptr || FCString::Strstr(Path, TEXT("OccludedXRay")) != nullptr)
 			{
-				TestTrue(TEXT("ThroughWall 材质必须启用 bDisableDepthTest"), static_cast<bool>(Mat->bDisableDepthTest));
+				TestTrue(FString::Printf(TEXT("透视/遮挡变色材质 %s 必须启用 bDisableDepthTest"), Path), static_cast<bool>(Mat->bDisableDepthTest));
+			}
+			if (FCString::Strstr(Path, TEXT("OccludedXRay")) != nullptr)
+			{
+				FLinearColor OccCol;
+				TestTrue(TEXT("OccludedXRay 材质必须暴露 OccludedColor 向量参数"), Mat->GetVectorParameterValue(FMaterialParameterInfo(TEXT("OccludedColor")), OccCol));
+			}
+			if (FCString::Strstr(Path, TEXT("TransverseTicks")) != nullptr || FCString::Strstr(Path, TEXT("HollowOutline")) != nullptr)
+			{
+				float CapVal = -1.0f;
+				TestTrue(FString::Printf(TEXT("材质 %s 必须暴露 CapMarks 参数以支持纯着色器端标"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("CapMarks")), CapVal));
 			}
 		}
 	}
@@ -562,10 +578,10 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 	UDataTable* PresetTable = URVDMaterialPresetLibrary::GetDefaultMaterialPresetTable();
 	if (TestNotNull(TEXT("内置材质预设表 DT_RVD_MaterialPresets 必须存在且可加载"), PresetTable))
 	{
-		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 30 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
-			PresetTable->GetRowMap().Num() >= 30);
+		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 38 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
+			PresetTable->GetRowMap().Num() >= 38);
 
-		const TCHAR* SearchTerms[12] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("频谱"), TEXT("霓虹"), TEXT("彗星"), TEXT("拐点"), TEXT("点划线"), TEXT("圆环"), TEXT("小箭头") };
+		const TCHAR* SearchTerms[17] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("频谱"), TEXT("霓虹"), TEXT("彗星"), TEXT("拐点"), TEXT("点划线"), TEXT("圆环"), TEXT("小箭头"), TEXT("空心"), TEXT("遮挡"), TEXT("枕木"), TEXT("赛博"), TEXT("全息数据") };
 		for (const TCHAR* Term : SearchTerms)
 		{
 			TArray<FRVDMaterialPresetRow> Matches;
@@ -630,8 +646,8 @@ bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
 				ShapeActor->LastActiveSectionCount, 4);
 		}
 
-		// 验证全部 10 套条带内置材质风格（含 6 套 PathTracer 扩充风格）与 45° 斜切角均可正常重建且严格保持 1 个活跃段
-		const ERVDRibbonMaterialStyle AllRibbonStyles[10] = {
+		// 验证全部 15 套条带内置材质风格（含新增 5 套 Simple Path Tracer 与科幻概念图风格）与 45° 斜切角均可正常重建且严格保持 1 个活跃段
+		const ERVDRibbonMaterialStyle AllRibbonStyles[15] = {
 			ERVDRibbonMaterialStyle::FlowStandard,
 			ERVDRibbonMaterialStyle::ThroughWallXRay,
 			ERVDRibbonMaterialStyle::LaserDualRail,
@@ -641,7 +657,12 @@ bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
 			ERVDRibbonMaterialStyle::CornerNodesConnector,
 			ERVDRibbonMaterialStyle::DashDotTactical,
 			ERVDRibbonMaterialStyle::HollowSymbolTrail,
-			ERVDRibbonMaterialStyle::SlimArrowTrail
+			ERVDRibbonMaterialStyle::SlimArrowTrail,
+			ERVDRibbonMaterialStyle::HollowDoubleOutline,
+			ERVDRibbonMaterialStyle::ShadedOccludedXRay,
+			ERVDRibbonMaterialStyle::TransverseTicks,
+			ERVDRibbonMaterialStyle::CyberHexStream,
+			ERVDRibbonMaterialStyle::HoloDataStream
 		};
 		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::RightAngle90);
 		for (const ERVDRibbonMaterialStyle RibStyle : AllRibbonStyles)
@@ -1195,6 +1216,159 @@ bool FRVDNativeJsonGenerationTest::RunTest(const FString& Parameters)
 
 	TestWorld->DestroyWorld(false);
 	GEngine->DestroyWorldContext(TestWorld);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDAdvancedPathFeaturesTest,
+	"RuntimeVectorDrawing.Geometry.AdvancedPathUtilsSwallowtailMultiSegAnd3DOrientation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDAdvancedPathFeaturesTest::RunTest(const FString& Parameters)
+{
+	using namespace RVDTestHelpers;
+
+	// 1) 路径工具库：长度计算、裁剪、限长、去碎段、沿线点采样、3D 拱形路径
+	{
+		const TArray<FVector> Path = {
+			FVector(0, 0, 0),
+			FVector(1000, 0, 0),
+			FVector(1000, 1000, 0)
+		};
+		const float TotalLen = URVDPathUtilityLibrary::ComputePathLength(Path, false);
+		TestTrue(FString::Printf(TEXT("L形路径总长应精确为 2000cm (实际=%.2f)"), TotalLen), FMath::Abs(TotalLen - 2000.0f) < 1.0f);
+
+		const TArray<FVector> Trimmed = URVDPathUtilityLibrary::TrimPathByPercent(Path, 0.25f, 0.75f);
+		const float TrimLen = URVDPathUtilityLibrary::ComputePathLength(Trimmed, false);
+		TestTrue(FString::Printf(TEXT("Trim[0.25..0.75] 后长度应精确为 1000cm (实际=%.2f)"), TrimLen), FMath::Abs(TrimLen - 1000.0f) < 2.0f);
+
+		const TArray<FVector> Limited = URVDPathUtilityLibrary::LimitPathByDistance(Path, 600.0f);
+		const float LimLen = URVDPathUtilityLibrary::ComputePathLength(Limited, false);
+		TestTrue(FString::Printf(TEXT("LimitByDistance(600) 后长度应为 600cm (实际=%.2f)"), LimLen), FMath::Abs(LimLen - 600.0f) < 2.0f);
+
+		const TArray<FVector> WithShortEnds = {
+			FVector(0, 0, 0), FVector(5, 0, 0), FVector(500, 0, 0), FVector(508, 0, 0)
+		};
+		const TArray<FVector> Cleaned = URVDPathUtilityLibrary::RemoveSmallEndSegments(WithShortEnds, 20.0f, true);
+		TestEqual(TEXT("清除首尾 <20cm 碎段后应剩余 2 个干净端点"), Cleaned.Num(), 2);
+
+		FVector MidLoc, MidTan;
+		TestTrue(TEXT("按 50% 采样路径应成功"), URVDPathUtilityLibrary::GetPointAlongPathByPercent(Path, 0.5f, MidLoc, MidTan));
+		TestTrue(TEXT("50% 处应精准命中拐点 (1000, 0, 0)"), FVector::Distance(MidLoc, FVector(1000, 0, 0)) < 2.0);
+
+		const TArray<FVector> ArcPts = URVDPathUtilityLibrary::BuildArcPathPoints(FVector(0, 0, 0), FVector(1000, 0, 0), 250.0f, 16);
+		TestEqual(TEXT("拱形路径分段 16 应产出 17 个点"), ArcPts.Num(), 17);
+		TestTrue(TEXT("拱形中点 Z 应达到 250cm 拱高"), FMath::Abs(ArcPts[8].Z - 250.0) < 2.0);
+	}
+
+	// 2) 燕尾凹口箭头 + 多停点彩虹渐变（零翻转、零重叠）
+	{
+		const TArray<FVector> StraightL = { FVector(0, 0, 0), FVector(900, 0, 0), FVector(900, 700, 0) };
+		FRVDRibbonStyle Style;
+		Style.WidthCm = 160.0f;
+		Style.bEnableEndArrowHead = true;
+		Style.bSwallowtailArrowBase = true;
+		Style.ColorGradientStops = {
+			FLinearColor(1.0f, 0.1f, 0.4f, 1.0f),
+			FLinearColor(1.0f, 0.8f, 0.1f, 1.0f),
+			FLinearColor(0.1f, 0.9f, 1.0f, 1.0f)
+		};
+
+		FRVDMeshData Mesh;
+		TestTrue(TEXT("燕尾凹口箭头 + 多停点彩虹渐变条带应构建成功"), FRVDGeometryBuilder::BuildRibbonMesh(StraightL, Style, Mesh));
+		VerifyTopSurface2DFoldFree(*this, Mesh, TEXT("燕尾箭头彩虹条带"));
+		TestTrue(TEXT("顶点色应存在明显多色变化"), Mesh.VertexColors.Num() == Mesh.Vertices.Num() && Mesh.VertexColors[0] != Mesh.VertexColors.Last());
+	}
+
+	// 3) 立式垂直悬浮丝带（VerticalUpright）与 3D 贴面爬墙丝带（Surface3DFollow）
+	{
+		const TArray<FVector> CurvePts = { FVector(0, 0, 0), FVector(500, 0, 0), FVector(1000, 400, 0) };
+		FRVDRibbonStyle VertStyle;
+		VertStyle.OrientationMode = ERVDRibbonOrientationMode::VerticalUpright;
+		VertStyle.WidthCm = 200.0f;
+		VertStyle.HeightOffsetCm = 20.0f;
+
+		FRVDMeshData VertMesh;
+		TestTrue(TEXT("立式垂直悬浮丝带应构建成功"), FRVDGeometryBuilder::BuildRibbonMesh(CurvePts, VertStyle, VertMesh));
+		double MinZ = TNumericLimits<double>::Max(), MaxZ = TNumericLimits<double>::Lowest();
+		for (const FVector& V : VertMesh.Vertices)
+		{
+			MinZ = FMath::Min(MinZ, V.Z);
+			MaxZ = FMath::Max(MaxZ, V.Z);
+		}
+		TestTrue(FString::Printf(TEXT("立式丝带垂直高度跨度应精确等于 WidthCm=200cm (实际=%.1f)"), MaxZ - MinZ),
+			FMath::Abs((MaxZ - MinZ) - 200.0) < 2.0);
+
+		// 3D 贴面爬墙折线：水平地面 -> 90° 垂直墙面爬升 -> 平台水平延伸
+		const TArray<FVector> WallClimbPts = {
+			FVector(0, 0, 0),
+			FVector(500, 0, 0),
+			FVector(500, 0, 400),
+			FVector(1000, 0, 400)
+		};
+		FRVDRibbonStyle Surf3DStyle;
+		Surf3DStyle.OrientationMode = ERVDRibbonOrientationMode::Surface3DFollow;
+		Surf3DStyle.WidthCm = 120.0f;
+		FRVDMeshData SurfMesh;
+		TestTrue(TEXT("3D 水平-垂直墙面连续爬升丝带应构建成功"), FRVDGeometryBuilder::BuildRibbonMesh(WallClimbPts, Surf3DStyle, SurfMesh));
+		TestTrue(TEXT("3D 爬墙丝带顶点数与三角面应有效"), SurfMesh.IsValidMesh() && SurfMesh.GetTriangleCount() >= 6);
+		bool bAllNormalsValid = true;
+		for (const FVector& N : SurfMesh.Normals)
+		{
+			if (!N.IsNormalized())
+			{
+				bAllNormalsValid = false;
+				break;
+			}
+		}
+		TestTrue(TEXT("3D 爬墙丝带全部顶点法线必须归一化无 NaN"), bAllNormalsValid);
+	}
+
+	// 4) 分段独立配色/材质多 Section 渲染（SegmentOverrides）+ JSON 解析验证
+	{
+		UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false, FName(TEXT("RVDMultiSegTestWorld")));
+		if (TestNotNull(TEXT("应成功创建多段测试 World"), TestWorld))
+		{
+			FWorldContext& WorldContext = GEngine->CreateNewWorldContext(EWorldType::Game);
+			WorldContext.SetCurrentWorld(TestWorld);
+
+			const FString MultiSegJson = TEXT("{"
+				"\"type\":\"ribbon\","
+				"\"points\":[[0,0,0],[800,0,0],[1600,0,0],[2400,0,0]],"
+				"\"style\":{"
+					"\"widthCm\":140,"
+					"\"ribbonStyle\":\"HollowOutline\","
+					"\"swallowtail\":true,"
+					"\"endArrow\":true,"
+					"\"segments\":["
+						"{\"startPercent\":0.0,\"endPercent\":0.33,\"color\":\"#FF3344FF\",\"ribbonStyle\":\"NeonGlow\"},"
+						"{\"startPercent\":0.33,\"endPercent\":0.66,\"color\":\"#FFBB22FF\",\"ribbonStyle\":\"TransverseTicks\",\"patternMode\":\"Dashed\"},"
+						"{\"startPercent\":0.66,\"endPercent\":1.0,\"color\":\"#22EE88FF\",\"ribbonStyle\":\"HollowOutline\"}"
+					"]"
+				"}"
+			"}");
+			FGuid SegItemId;
+			FString SegErr;
+			TestTrue(FString::Printf(TEXT("JSON 3分段独立配色/材质条带应生成成功 (Err=%s)"), *SegErr),
+				URVDJsonBlueprintLibrary::SpawnFromJsonString(TestWorld, MultiSegJson, SegItemId, SegErr) && SegItemId.IsValid());
+
+			URVDDrawingSubsystem* Sub = TestWorld->GetSubsystem<URVDDrawingSubsystem>();
+			FRVDDrawnItemRecord Rec;
+			if (TestNotNull(TEXT("应获取 Sub"), Sub) && TestTrue(TEXT("应查回分段条带记录"), Sub->GetDrawnItemRecord(SegItemId, Rec)))
+			{
+				if (ARVDVectorShapeActor* ShapeActor = Cast<ARVDVectorShapeActor>(Rec.SpawnedActor.Get()))
+				{
+					TestEqual(TEXT("3分段条带的活跃渲染段数(ActiveSectionCount)应严格为 3"), ShapeActor->LastActiveSectionCount, 3);
+					TestTrue(TEXT("应保留 Swallowtail 开关"), ShapeActor->RibbonStyle.bSwallowtailArrowBase);
+				}
+			}
+
+			Sub->ClearAllDrawnItems();
+			TestWorld->DestroyWorld(false);
+			GEngine->DestroyWorldContext(TestWorld);
+		}
+	}
+
 	return true;
 }
 

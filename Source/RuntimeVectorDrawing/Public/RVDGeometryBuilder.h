@@ -45,7 +45,47 @@ public:
 		bool bClosedLoop,
 		TArray<FVector>& OutFilletedPoints);
 
-	/** 1) 构建无折叠宽条带线网格（方案 1：Clipper2 + CDT） */
+	/** 计算 3D 折线总弧长（cm） */
+	static float ComputePolylineLength3D(TConstArrayView<FVector> InputPoints, bool bClosedLoop = false);
+
+	/** 按起止百分比 [StartPercent, EndPercent] 精确裁剪 3D 折线（支持 Sequencer 与运行时路径生长/收缩） */
+	static void TrimPolylineByPercent(
+		TConstArrayView<FVector> InputPoints,
+		float StartPercent,
+		float EndPercent,
+		TArray<FVector>& OutTrimmedPoints);
+
+	/** 按最大长度（cm）从起点截断 3D 折线（参考 Simple Path Tracer LimitPathByDistance） */
+	static void LimitPolylineByDistance(
+		TConstArrayView<FVector> InputPoints,
+		float MaxDistanceCm,
+		TArray<FVector>& OutLimitedPoints);
+
+	/** 清除首尾长度小于阈值的微碎线段（参考 RemoveSmallSegmentsCloseToEnd） */
+	static void RemoveSmallEndSegments(
+		TConstArrayView<FVector> InputPoints,
+		float MinSegmentLengthCm,
+		bool bBothEnds,
+		TArray<FVector>& OutCleanedPoints);
+
+	/** 按沿线物理距离（cm）查询精确 3D 位置与单位切向量 */
+	static bool SamplePointAlongPolylineByDistance(
+		TConstArrayView<FVector> InputPoints,
+		float DistanceCm,
+		FVector& OutLocation,
+		FVector& OutTangent);
+
+	/** 按沿线归一化进度 [0..1] 查询精确 3D 位置与单位切向量 */
+	static bool SamplePointAlongPolylineByPercent(
+		TConstArrayView<FVector> InputPoints,
+		float Percent01,
+		FVector& OutLocation,
+		FVector& OutTangent);
+
+	/** 按条带样式（支持 ColorGradientStops 多停靠点渐变或 StartColor->EndColor）采样进度 [0..1] 处颜色 */
+	static FLinearColor EvaluateRibbonColorAtProgress(const FRVDRibbonStyle& Style, float Progress01);
+
+	/** 1) 构建无折叠宽条带线网格（方案 1：Clipper2 + CDT；同步支持立式垂直丝带与 3D 表面贴合爬墙模式） */
 	static bool BuildRibbonMesh(
 		TConstArrayView<FVector> ControlPoints,
 		const FRVDRibbonStyle& Style,

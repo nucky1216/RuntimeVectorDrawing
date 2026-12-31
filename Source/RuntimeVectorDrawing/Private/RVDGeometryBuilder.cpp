@@ -1272,7 +1272,8 @@ void FRVDGeometryBuilder::BuildArcControlPoints(
 	const int32 SafeSegments = FMath::Clamp(Segments, 4, 64);
 	OutPoints.Reserve(SafeSegments + 1);
 
-	const FVector MidControl = (StartPos + EndPos) * 0.5 + FVector(0.0, 0.0, static_cast<double>(PeakHeightCm));
+	// 二次贝塞尔曲线在 T=0.5 处的高度偏移为 0.5 * ControlZ，因此控制点 Z 偏移需取 2 * PeakHeightCm 以使曲线顶点精确达到 PeakHeightCm
+	const FVector MidControl = (StartPos + EndPos) * 0.5 + FVector(0.0, 0.0, static_cast<double>(PeakHeightCm) * 2.0);
 	for (int32 s = 0; s <= SafeSegments; ++s)
 	{
 		const double T = static_cast<double>(s) / static_cast<double>(SafeSegments);
@@ -1418,6 +1419,512 @@ void FRVDGeometryBuilder::BuildFilletedPolyline3D(
 	}
 }
 
+float FRVDGeometryBuilder::ComputePolylineLength3D(TConstArrayView<FVector> InputPoints, const bool bClosedLoop)
+{
+	const int32 N = InputPoints.Num();
+	if (N < 2)
+	{
+		return 0.0f;
+	}
+	double Total = 0.0;
+	const int32 Segs = bClosedLoop ? N : (N - 1);
+	for (int32 i = 0; i < Segs; ++i)
+	{
+		Total += FVector::Distance(InputPoints[i], InputPoints[(i + 1) % N]);
+	}
+	return static_cast<float>(Total);
+}
+
+void FRVDGeometryBuilder::TrimPolylineByPercent(
+	TConstArrayView<FVector> InputPoints,
+	const float StartPercent,
+	const float EndPercent,
+	TArray<FVector>& OutTrimmedPoints)
+{
+	OutTrimmedPoints.Reset();
+	const int32 N = InputPoints.Num();
+	if (N < 2)
+	{
+		OutTrimmedPoints.Append(InputPoints.GetData(), N);
+		return;
+	}
+
+	const float ClampedS = FMath::Clamp(StartPercent, 0.0f, 1.0f);
+	const float ClampedE = FMath::Clamp(EndPercent, 0.0f, 1.0f);
+	if (ClampedE <= ClampedS + 1e-4f)
+	{
+		return;
+	}
+	if (ClampedS <= 1e-4f && ClampedE >= 1.0f - 1e-4f)
+	{
+		OutTrimmedPoints.Append(InputPoints.GetData(), N);
+		return;
+	}
+
+	TArray<double> CumDist;
+	CumDist.SetNum(N);
+	CumDist[0] = 0.0;
+	for (int32 i = 1; i < N; ++i)
+	{
+		CumDist[i] = CumDist[i - 1] + FVector::Distance(InputPoints[i - 1], InputPoints[i]);
+	}
+	const double TotalLen = CumDist.Last();
+	if (TotalLen <= 1e-3)
+	{
+		return;
+	}
+
+	const double StartDist = TotalLen * static_cast<double>(ClampedS);
+	const double EndDist = TotalLen * static_cast<double>(ClampedE);
+
+	auto EvalAt = [&](const double TargetDist) -> FVector
+	{
+		if (TargetDist <= 0.0) return InputPoints[0];
+		if (TargetDist >= TotalLen) return InputPoints.Last();
+		for (int32 i = 1; i < N; ++i)
+		{
+			if (CumDist[i] >= TargetDist)
+			{
+				const double SegLen = CumDist[i] - CumDist[i - 1];
+				const double Alpha = (SegLen > 1e-5) ? ((TargetDist - CumDist[i - 1]) / SegLen) : 0.0;
+				return FMath::Lerp(InputPoints[i - 1], InputPoints[i], Alpha);
+			}
+		}
+		return InputPoints.Last();
+	};
+
+	OutTrimmedPoints.Reserve(N + 2);
+	OutTrimmedPoints.Add(EvalAt(StartDist));
+	for (int32 i = 1; i < N - 1; ++i)
+	{
+		if (CumDist[i] > StartDist + 0.5 && CumDist[i] < EndDist - 0.5)
+		{
+			OutTrimmedPoints.Add(InputPoints[i]);
+		}
+	}
+	const FVector EndPt = EvalAt(EndDist);
+	if (FVector::DistSquared(OutTrimmedPoints.Last(), EndPt) > 0.25)
+	{
+		OutTrimmedPoints.Add(EndPt);
+	}
+}
+
+void FRVDGeometryBuilder::LimitPolylineByDistance(
+	TConstArrayView<FVector> InputPoints,
+	const float MaxDistanceCm,
+	TArray<FVector>& OutLimitedPoints)
+{
+	OutLimitedPoints.Reset();
+	if (InputPoints.Num() < 2 || MaxDistanceCm <= 1e-2f)
+	{
+		OutLimitedPoints.Append(InputPoints.GetData(), InputPoints.Num());
+		return;
+	}
+	const float TotalLen = ComputePolylineLength3D(InputPoints, false);
+	if (TotalLen <= MaxDistanceCm || TotalLen <= 1e-3f)
+	{
+		OutLimitedPoints.Append(InputPoints.GetData(), InputPoints.Num());
+		return;
+	}
+	TrimPolylineByPercent(InputPoints, 0.0f, MaxDistanceCm / TotalLen, OutLimitedPoints);
+}
+
+void FRVDGeometryBuilder::RemoveSmallEndSegments(
+	TConstArrayView<FVector> InputPoints,
+	const float MinSegmentLengthCm,
+	const bool bBothEnds,
+	TArray<FVector>& OutCleanedPoints)
+{
+	OutCleanedPoints.Reset();
+	OutCleanedPoints.Append(InputPoints.GetData(), InputPoints.Num());
+	if (OutCleanedPoints.Num() <= 2 || MinSegmentLengthCm <= 1e-2f)
+	{
+		return;
+	}
+	const double MinLenSq = static_cast<double>(MinSegmentLengthCm) * static_cast<double>(MinSegmentLengthCm);
+	// 清理末端碎段
+	while (OutCleanedPoints.Num() > 2
+		&& FVector::DistSquared(OutCleanedPoints.Last(), OutCleanedPoints[OutCleanedPoints.Num() - 2]) < MinLenSq)
+	{
+		OutCleanedPoints.RemoveAt(OutCleanedPoints.Num() - 2);
+	}
+	// 可选清理起端碎段
+	if (bBothEnds)
+	{
+		while (OutCleanedPoints.Num() > 2
+			&& FVector::DistSquared(OutCleanedPoints[0], OutCleanedPoints[1]) < MinLenSq)
+		{
+			OutCleanedPoints.RemoveAt(1);
+		}
+	}
+}
+
+bool FRVDGeometryBuilder::SamplePointAlongPolylineByDistance(
+	TConstArrayView<FVector> InputPoints,
+	const float DistanceCm,
+	FVector& OutLocation,
+	FVector& OutTangent)
+{
+	const int32 N = InputPoints.Num();
+	if (N < 2)
+	{
+		return false;
+	}
+
+	const double Target = FMath::Max(0.0, static_cast<double>(DistanceCm));
+	double Accum = 0.0;
+	for (int32 i = 0; i < N - 1; ++i)
+	{
+		const FVector Delta = InputPoints[i + 1] - InputPoints[i];
+		const double SegLen = Delta.Size();
+		if (SegLen <= 1e-4)
+		{
+			continue;
+		}
+		if (Accum + SegLen >= Target || i == N - 2)
+		{
+			const double Alpha = FMath::Clamp((Target - Accum) / SegLen, 0.0, 1.0);
+			OutLocation = FMath::Lerp(InputPoints[i], InputPoints[i + 1], Alpha);
+			OutTangent = Delta / SegLen;
+			return true;
+		}
+		Accum += SegLen;
+	}
+	OutLocation = InputPoints.Last();
+	OutTangent = (InputPoints.Last() - InputPoints[N - 2]).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+	return true;
+}
+
+bool FRVDGeometryBuilder::SamplePointAlongPolylineByPercent(
+	TConstArrayView<FVector> InputPoints,
+	const float Percent01,
+	FVector& OutLocation,
+	FVector& OutTangent)
+{
+	const float TotalLen = ComputePolylineLength3D(InputPoints, false);
+	if (TotalLen <= 1e-3f)
+	{
+		return false;
+	}
+	return SamplePointAlongPolylineByDistance(InputPoints, TotalLen * FMath::Clamp(Percent01, 0.0f, 1.0f), OutLocation, OutTangent);
+}
+
+FLinearColor FRVDGeometryBuilder::EvaluateRibbonColorAtProgress(const FRVDRibbonStyle& Style, const float Progress01)
+{
+	const float P = FMath::Clamp(Progress01, 0.0f, 1.0f);
+	const int32 NumStops = Style.ColorGradientStops.Num();
+	if (NumStops >= 2)
+	{
+		const float Scaled = P * static_cast<float>(NumStops - 1);
+		const int32 Idx0 = FMath::Clamp(FMath::FloorToInt(Scaled), 0, NumStops - 2);
+		const float LocalAlpha = FMath::Clamp(Scaled - static_cast<float>(Idx0), 0.0f, 1.0f);
+		return FMath::Lerp(Style.ColorGradientStops[Idx0], Style.ColorGradientStops[Idx0 + 1], LocalAlpha);
+	}
+	return FMath::Lerp(Style.StartColor, Style.EndColor, P);
+}
+
+namespace RVDGeometryInternal
+{
+	/**
+	 * 立式垂直悬浮丝带构建器（对标 Simple Path Tracer Vertical Path & 全息数据流环形光幕）：
+	 * 沿 +Z 方向竖直挤出带圆角/斜切角的连续双面丝带，写入完整 UV0、UV1(进度+拐角距离) 与多色渐变顶点色。
+	 */
+	static bool BuildVerticalUprightRibbonMesh(
+		const TArray<FVector>& SpinePoints,
+		const TArray<FVector>& AnchorPts3D,
+		const FRVDRibbonStyle& Style,
+		const bool bClosedLoop,
+		FRVDMeshData& OutMeshData)
+	{
+		const int32 N = SpinePoints.Num();
+		if (N < 2 || (bClosedLoop && N < 3))
+		{
+			OutMeshData.FailureReason = TEXT("立式丝带路径点不足");
+			return false;
+		}
+
+		const double HeightCm = FMath::Max(4.0, static_cast<double>(Style.WidthCm));
+		const double SafeTileCm = FMath::Max(10.0, static_cast<double>(Style.UVTileLengthCm));
+		const int32 NumSegs = bClosedLoop ? N : (N - 1);
+
+		TArray<double> AccumArc;
+		AccumArc.SetNum(NumSegs + 1);
+		AccumArc[0] = 0.0;
+		for (int32 s = 0; s < NumSegs; ++s)
+		{
+			AccumArc[s + 1] = AccumArc[s] + FVector::Distance(SpinePoints[s], SpinePoints[(s + 1) % N]);
+		}
+		const double TotalLen = FMath::Max(1.0, AccumArc.Last());
+		OutMeshData.PerimeterOrLengthCm = TotalLen;
+
+		auto CalcMinAnchorDist = [&AnchorPts3D](const FVector& Pt) -> float
+		{
+			double BestSq = TNumericLimits<double>::Max();
+			for (const FVector& A : AnchorPts3D)
+			{
+				BestSq = FMath::Min(BestSq, FVector::DistSquared(Pt, A));
+			}
+			return (BestSq < 1e20) ? static_cast<float>(FMath::Sqrt(BestSq)) : 99999.0f;
+		};
+
+		OutMeshData.Vertices.Reserve(NumSegs * 4 + 8);
+		OutMeshData.Normals.Reserve(NumSegs * 4 + 8);
+		OutMeshData.UVs.Reserve(NumSegs * 4 + 8);
+		OutMeshData.UV1.Reserve(NumSegs * 4 + 8);
+		OutMeshData.VertexColors.Reserve(NumSegs * 4 + 8);
+		OutMeshData.Tangents.Reserve(NumSegs * 4 + 8);
+		OutMeshData.Triangles.Reserve(NumSegs * 6 + 12);
+
+		for (int32 s = 0; s < NumSegs; ++s)
+		{
+			const FVector& A = SpinePoints[s];
+			const FVector& B = SpinePoints[(s + 1) % N];
+			const FVector Edge = B - A;
+			const double SegLen = Edge.Size();
+			if (SegLen <= 1e-3)
+			{
+				continue;
+			}
+
+			const FVector EdgeDir = Edge / SegLen;
+			const FVector SideNorm = FVector::CrossProduct(FVector::UpVector, EdgeDir).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+			const FProcMeshTangent Tan(EdgeDir, false);
+
+			const FVector BotA = A + FVector(0.0, 0.0, Style.HeightOffsetCm);
+			const FVector BotB = B + FVector(0.0, 0.0, Style.HeightOffsetCm);
+			const FVector TopA = BotA + FVector(0.0, 0.0, HeightCm);
+			const FVector TopB = BotB + FVector(0.0, 0.0, HeightCm);
+
+			const float ProgA = static_cast<float>(FMath::Clamp(AccumArc[s] / TotalLen, 0.0, 1.0));
+			const float ProgB = static_cast<float>(FMath::Clamp(AccumArc[s + 1] / TotalLen, 0.0, 1.0));
+			const float UA = (Style.UVMode == ERVDUVMode::NormalizedAlongPath) ? ProgA : static_cast<float>(AccumArc[s] / SafeTileCm);
+			const float UB = (Style.UVMode == ERVDUVMode::NormalizedAlongPath) ? ProgB : static_cast<float>(AccumArc[s + 1] / SafeTileCm);
+
+			const float DistA = CalcMinAnchorDist(A);
+			const float DistB = CalcMinAnchorDist(B);
+			const FLinearColor ColA = FRVDGeometryBuilder::EvaluateRibbonColorAtProgress(Style, ProgA);
+			const FLinearColor ColB = FRVDGeometryBuilder::EvaluateRibbonColorAtProgress(Style, ProgB);
+
+			const int32 Base = OutMeshData.Vertices.Num();
+			OutMeshData.Vertices.Add(BotA);
+			OutMeshData.Vertices.Add(BotB);
+			OutMeshData.Vertices.Add(TopB);
+			OutMeshData.Vertices.Add(TopA);
+
+			OutMeshData.Normals.Add(SideNorm);
+			OutMeshData.Normals.Add(SideNorm);
+			OutMeshData.Normals.Add(SideNorm);
+			OutMeshData.Normals.Add(SideNorm);
+
+			OutMeshData.UVs.Add(FVector2D(UA, 0.0f));
+			OutMeshData.UVs.Add(FVector2D(UB, 0.0f));
+			OutMeshData.UVs.Add(FVector2D(UB, 1.0f));
+			OutMeshData.UVs.Add(FVector2D(UA, 1.0f));
+
+			OutMeshData.UV1.Add(FVector2D(ProgA, DistA));
+			OutMeshData.UV1.Add(FVector2D(ProgB, DistB));
+			OutMeshData.UV1.Add(FVector2D(ProgB, DistB));
+			OutMeshData.UV1.Add(FVector2D(ProgA, DistA));
+
+			OutMeshData.VertexColors.Add(ColA);
+			OutMeshData.VertexColors.Add(ColB);
+			OutMeshData.VertexColors.Add(ColB);
+			OutMeshData.VertexColors.Add(ColA);
+
+			OutMeshData.Tangents.Add(Tan);
+			OutMeshData.Tangents.Add(Tan);
+			OutMeshData.Tangents.Add(Tan);
+			OutMeshData.Tangents.Add(Tan);
+
+			OutMeshData.Triangles.Add(Base + 0);
+			OutMeshData.Triangles.Add(Base + 2);
+			OutMeshData.Triangles.Add(Base + 1);
+			OutMeshData.Triangles.Add(Base + 0);
+			OutMeshData.Triangles.Add(Base + 3);
+			OutMeshData.Triangles.Add(Base + 2);
+
+			OutMeshData.TriangulatedAreaCm2 += SegLen * HeightCm;
+		}
+
+		OutMeshData.ExpectedNetAreaCm2 = OutMeshData.TriangulatedAreaCm2;
+		OutMeshData.OutputPolygonCount = 1;
+		OutMeshData.bSucceeded = (OutMeshData.Vertices.Num() >= 4 && OutMeshData.Triangles.Num() >= 6);
+		return OutMeshData.bSucceeded;
+	}
+
+	/**
+	 * 3D 表面连续贴合爬墙丝带构建器（对标 Simple Path Tracer Horizontal & Vertical Surface Tracing）：
+	 * 自动区分水平地面段与 90° 垂直墙面段并通过连续侧向向量展开，实现“平地 -> 垂直爬墙 -> 高台”无缝贴合条带。
+	 */
+	static bool BuildSurface3DFollowRibbonMesh(
+		const TArray<FVector>& SpinePoints,
+		const TArray<FVector>& AnchorPts3D,
+		const FRVDRibbonStyle& Style,
+		const bool bClosedLoop,
+		FRVDMeshData& OutMeshData)
+	{
+		const int32 N = SpinePoints.Num();
+		if (N < 2 || (bClosedLoop && N < 3))
+		{
+			OutMeshData.FailureReason = TEXT("3D爬墙丝带路径点不足");
+			return false;
+		}
+
+		const double HalfW = FMath::Max(2.0, static_cast<double>(Style.WidthCm) * 0.5);
+		const double SafeTileCm = FMath::Max(10.0, static_cast<double>(Style.UVTileLengthCm));
+		const int32 NumSegs = bClosedLoop ? N : (N - 1);
+
+		// 1) 为每段推导方向与合理横向展宽方向 SideVec：
+		//    - 水平/斜坡段（|T.Z| < 0.72）：Up = +Z，Side = Normalize(Cross(Up, T))
+		//    - 垂直爬墙段（|T.Z| >= 0.72）：继承前一段/后一段水平行进方向推导墙面外法线，保持横向宽度连续无翻转！
+		TArray<FVector> SegDirs;
+		TArray<FVector> SegSides;
+		TArray<FVector> SegNormals;
+		SegDirs.SetNum(NumSegs);
+		SegSides.SetNum(NumSegs);
+		SegNormals.SetNum(NumSegs);
+
+		FVector LastValidSide = FVector::RightVector;
+		for (int32 s = 0; s < NumSegs; ++s)
+		{
+			const FVector Delta = SpinePoints[(s + 1) % N] - SpinePoints[s];
+			const FVector Dir = Delta.GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+			SegDirs[s] = Dir;
+
+			if (FMath::Abs(Dir.Z) < 0.72)
+			{
+				FVector Side = FVector::CrossProduct(FVector::UpVector, Dir).GetSafeNormal();
+				if (Side.IsNearlyZero())
+				{
+					Side = LastValidSide;
+				}
+				SegSides[s] = Side;
+				SegNormals[s] = FVector::CrossProduct(Dir, Side).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+				LastValidSide = Side;
+			}
+			else
+			{
+				// 垂直段：在水平投影面上寻找相邻水平段的横向向量
+				FVector ChosenSide = LastValidSide;
+				for (int32 Look = s + 1; Look < NumSegs; ++Look)
+				{
+					const FVector NextD = (SpinePoints[(Look + 1) % N] - SpinePoints[Look]).GetSafeNormal();
+					if (FMath::Abs(NextD.Z) < 0.72)
+					{
+						const FVector NextSide = FVector::CrossProduct(FVector::UpVector, NextD).GetSafeNormal();
+						if (!NextSide.IsNearlyZero())
+						{
+							if (s == 0)
+							{
+								ChosenSide = NextSide;
+							}
+							break;
+						}
+					}
+				}
+				// 保证 ChosenSide 垂直于当前垂直切线 Dir
+				ChosenSide = (ChosenSide - Dir * FVector::DotProduct(ChosenSide, Dir)).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
+				SegSides[s] = ChosenSide;
+				SegNormals[s] = FVector::CrossProduct(Dir, ChosenSide).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+				LastValidSide = ChosenSide;
+			}
+		}
+
+		// 2) 计算各顶点连续展开横向向量（平滑衔接并钳位斜接倍率防尖刺）
+		TArray<double> AccumArc;
+		AccumArc.SetNum(N);
+		AccumArc[0] = 0.0;
+		for (int32 i = 1; i < N; ++i)
+		{
+			AccumArc[i] = AccumArc[i - 1] + FVector::Distance(SpinePoints[i - 1], SpinePoints[i]);
+		}
+		const double TotalLen = FMath::Max(1.0, AccumArc.Last() + (bClosedLoop ? FVector::Distance(SpinePoints.Last(), SpinePoints[0]) : 0.0));
+		OutMeshData.PerimeterOrLengthCm = TotalLen;
+
+		auto CalcMinAnchorDist = [&AnchorPts3D](const FVector& Pt) -> float
+		{
+			double BestSq = TNumericLimits<double>::Max();
+			for (const FVector& A : AnchorPts3D)
+			{
+				BestSq = FMath::Min(BestSq, FVector::DistSquared(Pt, A));
+			}
+			return (BestSq < 1e20) ? static_cast<float>(FMath::Sqrt(BestSq)) : 99999.0f;
+		};
+
+		const int32 RingVertCount = bClosedLoop ? (N + 1) : N;
+		OutMeshData.Vertices.Reserve(RingVertCount * 2);
+		OutMeshData.Normals.Reserve(RingVertCount * 2);
+		OutMeshData.UVs.Reserve(RingVertCount * 2);
+		OutMeshData.UV1.Reserve(RingVertCount * 2);
+		OutMeshData.VertexColors.Reserve(RingVertCount * 2);
+		OutMeshData.Tangents.Reserve(RingVertCount * 2);
+		OutMeshData.Triangles.Reserve(NumSegs * 6);
+
+		for (int32 r = 0; r < RingVertCount; ++r)
+		{
+			const int32 PtIdx = r % N;
+			const double ArcHere = (r == N && bClosedLoop) ? TotalLen : AccumArc[PtIdx];
+			const int32 PrevSeg = (r == 0) ? (bClosedLoop ? NumSegs - 1 : 0) : ((r - 1) % NumSegs);
+			const int32 NextSeg = (r >= NumSegs) ? (bClosedLoop ? 0 : NumSegs - 1) : r;
+
+			FVector SideAvg = SegSides[PrevSeg] + SegSides[NextSeg];
+			if (SideAvg.SizeSquared() < 1e-4)
+			{
+				SideAvg = SegSides[NextSeg];
+			}
+			SideAvg.Normalize();
+
+			// 斜接补偿（限幅至 1.8x 防止极限折角拉长刺）
+			const double CosProj = FMath::Max(0.55, FMath::Abs(FVector::DotProduct(SideAvg, SegSides[NextSeg])));
+			const double MiterHalfW = HalfW / CosProj;
+
+			FVector NormAvg = (SegNormals[PrevSeg] + SegNormals[NextSeg]).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
+			const FVector CenterPt = SpinePoints[PtIdx] + NormAvg * static_cast<double>(Style.HeightOffsetCm);
+			const FVector LeftPt = CenterPt - SideAvg * MiterHalfW;
+			const FVector RightPt = CenterPt + SideAvg * MiterHalfW;
+
+			const float Prog = static_cast<float>(FMath::Clamp(ArcHere / TotalLen, 0.0, 1.0));
+			const float U = (Style.UVMode == ERVDUVMode::NormalizedAlongPath) ? Prog : static_cast<float>(ArcHere / SafeTileCm);
+			const float DistA = CalcMinAnchorDist(SpinePoints[PtIdx]);
+			const FLinearColor Col = FRVDGeometryBuilder::EvaluateRibbonColorAtProgress(Style, Prog);
+			const FProcMeshTangent Tan(SegDirs[NextSeg], false);
+
+			OutMeshData.Vertices.Add(LeftPt);
+			OutMeshData.Vertices.Add(RightPt);
+			OutMeshData.Normals.Add(NormAvg);
+			OutMeshData.Normals.Add(NormAvg);
+			OutMeshData.UVs.Add(FVector2D(U, 0.0f));
+			OutMeshData.UVs.Add(FVector2D(U, 1.0f));
+			OutMeshData.UV1.Add(FVector2D(Prog, DistA));
+			OutMeshData.UV1.Add(FVector2D(Prog, DistA));
+			OutMeshData.VertexColors.Add(Col);
+			OutMeshData.VertexColors.Add(Col);
+			OutMeshData.Tangents.Add(Tan);
+			OutMeshData.Tangents.Add(Tan);
+		}
+
+		for (int32 s = 0; s < NumSegs; ++s)
+		{
+			const int32 V0 = s * 2;
+			const int32 V1 = V0 + 1;
+			const int32 V2 = V0 + 2;
+			const int32 V3 = V0 + 3;
+			OutMeshData.Triangles.Add(V0);
+			OutMeshData.Triangles.Add(V2);
+			OutMeshData.Triangles.Add(V1);
+			OutMeshData.Triangles.Add(V1);
+			OutMeshData.Triangles.Add(V2);
+			OutMeshData.Triangles.Add(V3);
+			OutMeshData.TriangulatedAreaCm2 += FVector::Distance(SpinePoints[s], SpinePoints[(s + 1) % N]) * (HalfW * 2.0);
+		}
+
+		OutMeshData.ExpectedNetAreaCm2 = OutMeshData.TriangulatedAreaCm2;
+		OutMeshData.OutputPolygonCount = 1;
+		OutMeshData.bSucceeded = (OutMeshData.Vertices.Num() >= 4 && OutMeshData.Triangles.Num() >= 6);
+		return OutMeshData.bSucceeded;
+	}
+}
+
 bool FRVDGeometryBuilder::BuildRibbonMesh(
 	TConstArrayView<FVector> ControlPoints,
 	const FRVDRibbonStyle& Style,
@@ -1443,28 +1950,57 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 	TArray<FVector> CleanedPoints3D;
 	SimplifyPolylineRDP(ControlPoints, Style.SimplifyToleranceCm, CleanedPoints3D, bIsClosedLoop);
 
-	// 在倒角前记录真实路径拐点与起止点（供 UV1.y 拐点距离通道驱动 CornerPointsWithLine 拐点信标连线材质）
+	// 动态路径预处理：清除首尾过短碎段 -> 按百分比裁剪 -> 按最大距离限长（参考 Simple Path Tracer）
+	if (!bIsClosedLoop)
+	{
+		if (Style.RemoveShortEndSegmentCm > 1e-2f && CleanedPoints3D.Num() > 2)
+		{
+			TArray<FVector> EndCleaned;
+			RemoveSmallEndSegments(CleanedPoints3D, Style.RemoveShortEndSegmentCm, true, EndCleaned);
+			CleanedPoints3D = MoveTemp(EndCleaned);
+		}
+		if (Style.TrimStartPercent > 1e-4f || Style.TrimEndPercent < 1.0f - 1e-4f)
+		{
+			TArray<FVector> Trimmed;
+			TrimPolylineByPercent(CleanedPoints3D, Style.TrimStartPercent, Style.TrimEndPercent, Trimmed);
+			CleanedPoints3D = MoveTemp(Trimmed);
+		}
+		if (Style.MaxDistanceCm > 1e-2f && CleanedPoints3D.Num() >= 2)
+		{
+			TArray<FVector> Limited;
+			LimitPolylineByDistance(CleanedPoints3D, Style.MaxDistanceCm, Limited);
+			CleanedPoints3D = MoveTemp(Limited);
+		}
+		if (CleanedPoints3D.Num() < 2)
+		{
+			OutMeshData.FailureReason = TEXT("路径裁剪后有效长度不足");
+			return false;
+		}
+	}
+
+	// 记录倒角前的真实路径拐角与起止点（3D 与 2D，供 UV1.y 拐点距离通道使用）
+	TArray<FVector> RawCornerAnchors3D;
 	TArray<FVector2d> RawCornerAnchors2D;
 	{
 		const int32 RawN = CleanedPoints3D.Num();
+		RawCornerAnchors3D.Reserve(RawN);
 		RawCornerAnchors2D.Reserve(RawN);
 		for (int32 i = 0; i < RawN; ++i)
 		{
 			if (!bIsClosedLoop && (i == 0 || i == RawN - 1))
 			{
+				RawCornerAnchors3D.Add(CleanedPoints3D[i]);
 				RawCornerAnchors2D.Add(FVector2d(CleanedPoints3D[i].X, CleanedPoints3D[i].Y));
 				continue;
 			}
 			if (RawN >= 3)
 			{
-				const FVector2d Prev2D(CleanedPoints3D[(i - 1 + RawN) % RawN].X, CleanedPoints3D[(i - 1 + RawN) % RawN].Y);
-				const FVector2d Cur2D(CleanedPoints3D[i].X, CleanedPoints3D[i].Y);
-				const FVector2d Next2D(CleanedPoints3D[(i + 1) % RawN].X, CleanedPoints3D[(i + 1) % RawN].Y);
-				const FVector2d D1 = (Cur2D - Prev2D).GetSafeNormal();
-				const FVector2d D2 = (Next2D - Cur2D).GetSafeNormal();
-				if (FVector2d::DotProduct(D1, D2) < 0.996)
+				const FVector D1 = (CleanedPoints3D[i] - CleanedPoints3D[(i - 1 + RawN) % RawN]).GetSafeNormal();
+				const FVector D2 = (CleanedPoints3D[(i + 1) % RawN] - CleanedPoints3D[i]).GetSafeNormal();
+				if (FVector::DotProduct(D1, D2) < 0.996)
 				{
-					RawCornerAnchors2D.Add(Cur2D);
+					RawCornerAnchors3D.Add(CleanedPoints3D[i]);
+					RawCornerAnchors2D.Add(FVector2d(CleanedPoints3D[i].X, CleanedPoints3D[i].Y));
 				}
 			}
 		}
@@ -1487,6 +2023,16 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 	{
 		OutMeshData.FailureReason = TEXT("清洗/抽稀后有效控制点数量不足");
 		return false;
+	}
+
+	// 非平地朝向（立式垂直悬浮丝带 / 3D 表面爬墙丝带）直接路由到对应空间展开构建器
+	if (Style.OrientationMode == ERVDRibbonOrientationMode::VerticalUpright)
+	{
+		return BuildVerticalUprightRibbonMesh(CleanedPoints3D, RawCornerAnchors3D, Style, bIsClosedLoop, OutMeshData);
+	}
+	if (Style.OrientationMode == ERVDRibbonOrientationMode::Surface3DFollow)
+	{
+		return BuildSurface3DFollowRibbonMesh(CleanedPoints3D, RawCornerAnchors3D, Style, bIsClosedLoop, OutMeshData);
 	}
 
 	FCenterlineProjectionCache ProjectionCache;
@@ -1557,17 +2103,31 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 			}
 
 			TArray<FVector2d> TrimmedPath2D;
-			if (!TailDir2D.IsNearlyZero() && TrimPolylineTail2D(ProjectionCache.Points2D, ArrowLen * 0.72, TrimmedPath2D))
+			const double TrimRatio = Style.bSwallowtailArrowBase ? 0.64 : 0.72;
+			if (!TailDir2D.IsNearlyZero() && TrimPolylineTail2D(ProjectionCache.Points2D, ArrowLen * TrimRatio, TrimmedPath2D))
 			{
 				OffsetInputPath2D = MoveTemp(TrimmedPath2D);
 
 				const FVector2d BaseCenter = Tip2D - TailDir2D * ArrowLen;
 				const FVector2d Left2D(-TailDir2D.Y, TailDir2D.X);
 				TArray<FVector2d> ArrowVerts;
-				ArrowVerts.Reserve(3);
-				ArrowVerts.Add(Tip2D);
-				ArrowVerts.Add(BaseCenter + Left2D * ArrowHalfW);
-				ArrowVerts.Add(BaseCenter - Left2D * ArrowHalfW);
+				if (Style.bSwallowtailArrowBase)
+				{
+					// 燕尾箭头（4 顶点非凸轮廓，底边向内深邃凹进 34%，两翼凌厉向后张开，与空心双描边材质绝配）
+					const FVector2d NotchCenter = BaseCenter + TailDir2D * (ArrowLen * 0.34);
+					ArrowVerts.Reserve(4);
+					ArrowVerts.Add(Tip2D);
+					ArrowVerts.Add(BaseCenter + Left2D * ArrowHalfW);
+					ArrowVerts.Add(NotchCenter);
+					ArrowVerts.Add(BaseCenter - Left2D * ArrowHalfW);
+				}
+				else
+				{
+					ArrowVerts.Reserve(3);
+					ArrowVerts.Add(Tip2D);
+					ArrowVerts.Add(BaseCenter + Left2D * ArrowHalfW);
+					ArrowVerts.Add(BaseCenter - Left2D * ArrowHalfW);
+				}
 
 				FPolygon2d ArrowOuter(ArrowVerts);
 				if (ArrowOuter.SignedArea() < 0.0)
@@ -1826,7 +2386,7 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 			OutMeshData.UVs.Add(UV);
 			// UV1.x = 沿全线归一化进度 [0,1]（驱动起止渐隐与彗星单向巡航），UV1.y = 距最近真实拐角/起止点物理距离(cm)
 			OutMeshData.UV1.Add(FVector2D(ClampedProg, DistToAnchorCm));
-			OutMeshData.VertexColors.Add(FMath::Lerp(Style.StartColor, Style.EndColor, ClampedProg));
+			OutMeshData.VertexColors.Add(FRVDGeometryBuilder::EvaluateRibbonColorAtProgress(Style, ClampedProg));
 			DedupeVertMap.Add(Key, NewIdx);
 			return NewIdx;
 		};

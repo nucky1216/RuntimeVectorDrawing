@@ -47,6 +47,8 @@ private:
 	FReply OnApplyRibbonMaterialStyleClicked(ERVDRibbonMaterialStyle MaterialStyle);
 	FReply OnApplyPolygonWallStyleClicked(ERVDPolygonWallStyle WallStyle);
 	FReply OnToggleThroughWallClicked();
+	FReply OnCycleRibbonOrientationClicked();
+	FReply OnBakeShapeToStaticMeshClicked();
 	FReply OnTogglePolygonCornerBeamsClicked();
 	FReply OnCopyExampleJsonClicked();
 	FReply OnFocusTargetClicked();

@@ -250,6 +250,11 @@ namespace RVDJsonInternal
 
 	static ERVDRibbonMaterialStyle ParseRibbonStyle(const FString& Str, const ERVDRibbonMaterialStyle DefaultVal)
 	{
+		if (Str.Contains(TEXT("Occluded"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Shaded"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("遮挡"))) return ERVDRibbonMaterialStyle::ShadedOccludedXRay;
+		if (Str.Contains(TEXT("HollowOutline"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("DoubleOutline"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("空心双边")) || Str.Contains(TEXT("轮廓"))) return ERVDRibbonMaterialStyle::HollowDoubleOutline;
+		if (Str.Contains(TEXT("CyberHex"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("HexStream"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("赛博蜂窝")) || Str.Contains(TEXT("蜂窝带"))) return ERVDRibbonMaterialStyle::CyberHexStream;
+		if (Str.Contains(TEXT("HoloData"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("DataStream"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Orbital"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("全息数据")) || Str.Contains(TEXT("数据流幕"))) return ERVDRibbonMaterialStyle::HoloDataStream;
+		if (Str.Contains(TEXT("Tick"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Ladder"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Railroad"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("CrossX"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("刻度")) || Str.Contains(TEXT("枕木")) || Str.Contains(TEXT("铁道")) || Str.Contains(TEXT("叉号"))) return ERVDRibbonMaterialStyle::TransverseTicks;
 		if (Str.Contains(TEXT("ThroughWall"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("XRay"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("穿墙"))) return ERVDRibbonMaterialStyle::ThroughWallXRay;
 		if (Str.Contains(TEXT("Laser"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("激光"))) return ERVDRibbonMaterialStyle::LaserDualRail;
 		if (Str.Contains(TEXT("Warning"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Hazard"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("警示"))) return ERVDRibbonMaterialStyle::WarningChevron;
@@ -260,6 +265,24 @@ namespace RVDJsonInternal
 		if (Str.Contains(TEXT("Symbol"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Ring"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Diamond"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Hollow"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("圆环")) || Str.Contains(TEXT("菱形")) || Str.Contains(TEXT("符号"))) return ERVDRibbonMaterialStyle::HollowSymbolTrail;
 		if (Str.Contains(TEXT("Slim"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Arrow"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("细箭头")) || Str.Contains(TEXT("小箭头"))) return ERVDRibbonMaterialStyle::SlimArrowTrail;
 		if (Str.Contains(TEXT("Flow"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Standard"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("标准"))) return ERVDRibbonMaterialStyle::FlowStandard;
+		return DefaultVal;
+	}
+
+	static ERVDRibbonOrientationMode ParseOrientationMode(const FString& Str, const ERVDRibbonOrientationMode DefaultVal)
+	{
+		if (Str.Contains(TEXT("Vertical"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Upright"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("立式")) || Str.Contains(TEXT("竖立"))) return ERVDRibbonOrientationMode::VerticalUpright;
+		if (Str.Contains(TEXT("Surface3D"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("3D"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("WallFollow"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("爬墙"))) return ERVDRibbonOrientationMode::Surface3DFollow;
+		if (Str.Contains(TEXT("Flat"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Ground"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("水平"))) return ERVDRibbonOrientationMode::FlatGround;
+		return DefaultVal;
+	}
+
+	static ERVDRibbonEndCapMark ParseEndCapMark(const FString& Str, const ERVDRibbonEndCapMark DefaultVal)
+	{
+		if (Str.Contains(TEXT("TBar"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Bar"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("横杠"))) return ERVDRibbonEndCapMark::TBar;
+		if (Str.Contains(TEXT("Ring"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Circle"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("圆环"))) return ERVDRibbonEndCapMark::OpenRing;
+		if (Str.Contains(TEXT("Cross"), ESearchCase::IgnoreCase) || Str.Equals(TEXT("X"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("叉"))) return ERVDRibbonEndCapMark::CrossX;
+		if (Str.Contains(TEXT("Dot"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Solid"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("圆点"))) return ERVDRibbonEndCapMark::SolidDot;
+		if (Str.Contains(TEXT("None"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("无"))) return ERVDRibbonEndCapMark::None;
 		return DefaultVal;
 	}
 
@@ -290,6 +313,7 @@ namespace RVDJsonInternal
 		FString Str;
 		FLinearColor Col;
 
+		if (TryGetStringCaseInsensitive(StyleObj, TEXT("orientationMode"), Str) || TryGetStringCaseInsensitive(StyleObj, TEXT("orientation"), Str)) { InOut.OrientationMode = ParseOrientationMode(Str, InOut.OrientationMode); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("widthCm"), Num) || TryGetNumberCaseInsensitive(StyleObj, TEXT("width"), Num)) { InOut.WidthCm = static_cast<float>(Num); }
 		if (TryGetStringCaseInsensitive(StyleObj, TEXT("joinType"), Str)) { InOut.JoinType = ParseJoinType(Str, InOut.JoinType); }
 		if (TryGetStringCaseInsensitive(StyleObj, TEXT("endType"), Str)) { InOut.EndType = ParseEndType(Str, InOut.EndType); }
@@ -303,8 +327,13 @@ namespace RVDJsonInternal
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("nodeRadiusRatio"), Num)) { InOut.NodeRadiusRatio = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("heightOffsetCm"), Num)) { InOut.HeightOffsetCm = static_cast<float>(Num); }
 		if (TryGetBoolCaseInsensitive(StyleObj, TEXT("endArrow"), bFlag) || TryGetBoolCaseInsensitive(StyleObj, TEXT("enableEndArrowHead"), bFlag)) { InOut.bEnableEndArrowHead = bFlag; }
+		if (TryGetBoolCaseInsensitive(StyleObj, TEXT("swallowtail"), bFlag) || TryGetBoolCaseInsensitive(StyleObj, TEXT("swallowtailArrowBase"), bFlag)) { InOut.bSwallowtailArrowBase = bFlag; }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("arrowLengthRatio"), Num)) { InOut.ArrowLengthRatio = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("arrowWidthRatio"), Num)) { InOut.ArrowWidthRatio = static_cast<float>(Num); }
+		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("trimStart"), Num) || TryGetNumberCaseInsensitive(StyleObj, TEXT("trimStartPercent"), Num)) { InOut.TrimStartPercent = static_cast<float>(Num); }
+		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("trimEnd"), Num) || TryGetNumberCaseInsensitive(StyleObj, TEXT("trimEndPercent"), Num)) { InOut.TrimEndPercent = static_cast<float>(Num); }
+		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("maxDistanceCm"), Num)) { InOut.MaxDistanceCm = static_cast<float>(Num); }
+		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("removeShortEndCm"), Num) || TryGetNumberCaseInsensitive(StyleObj, TEXT("removeShortEndSegmentCm"), Num)) { InOut.RemoveShortEndSegmentCm = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("uvTileLengthCm"), Num)) { InOut.UVTileLengthCm = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("animSpeed"), Num)) { InOut.AnimSpeed = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("emissiveStrength"), Num)) { InOut.EmissiveStrength = static_cast<float>(Num); }
@@ -313,6 +342,58 @@ namespace RVDJsonInternal
 		if (TryGetColor(StyleObj, TEXT("color"), Col)) { InOut.StartColor = Col; InOut.EndColor = Col; }
 		if (TryGetColor(StyleObj, TEXT("startColor"), Col)) { InOut.StartColor = Col; }
 		if (TryGetColor(StyleObj, TEXT("endColor"), Col)) { InOut.EndColor = Col; }
+		if (TryGetColor(StyleObj, TEXT("occludedColor"), Col)) { InOut.OccludedColor = Col; }
+		if (TryGetStringCaseInsensitive(StyleObj, TEXT("startCapMark"), Str) || TryGetStringCaseInsensitive(StyleObj, TEXT("startCap"), Str)) { InOut.StartCapMark = ParseEndCapMark(Str, InOut.StartCapMark); }
+		if (TryGetStringCaseInsensitive(StyleObj, TEXT("endCapMark"), Str) || TryGetStringCaseInsensitive(StyleObj, TEXT("endCap"), Str)) { InOut.EndCapMark = ParseEndCapMark(Str, InOut.EndCapMark); }
+		// 解析多停靠点渐变色数组 colorStops / colorGradientStops
+		{
+			TSharedPtr<FJsonValue> StopsVal = FindValueCaseInsensitive(StyleObj, TEXT("colorStops"));
+			if (!StopsVal.IsValid()) { StopsVal = FindValueCaseInsensitive(StyleObj, TEXT("colorGradientStops")); }
+			if (StopsVal.IsValid() && StopsVal->Type == EJson::Array)
+			{
+				InOut.ColorGradientStops.Reset();
+				for (const TSharedPtr<FJsonValue>& StopElem : StopsVal->AsArray())
+				{
+					FLinearColor StopCol;
+					if (ParseColorFromValue(StopElem, StopCol))
+					{
+						InOut.ColorGradientStops.Add(StopCol);
+					}
+				}
+			}
+		}
+		// 解析分段独立配色/材质数组 segments / segmentOverrides
+		{
+			TSharedPtr<FJsonValue> SegsVal = FindValueCaseInsensitive(StyleObj, TEXT("segments"));
+			if (!SegsVal.IsValid()) { SegsVal = FindValueCaseInsensitive(StyleObj, TEXT("segmentOverrides")); }
+			if (SegsVal.IsValid() && SegsVal->Type == EJson::Array)
+			{
+				InOut.SegmentOverrides.Reset();
+				for (const TSharedPtr<FJsonValue>& SegElem : SegsVal->AsArray())
+				{
+					if (!SegElem.IsValid() || SegElem->Type != EJson::Object) { continue; }
+					const TSharedPtr<FJsonObject> SegObj = SegElem->AsObject();
+					FRVDRibbonSegmentOverride Seg;
+					double SNum = 0.0;
+					FString SStr;
+					FLinearColor SCol;
+					if (TryGetNumberCaseInsensitive(SegObj, TEXT("startPercent"), SNum) || TryGetNumberCaseInsensitive(SegObj, TEXT("start"), SNum)) { Seg.StartPercent = static_cast<float>(SNum); }
+					if (TryGetNumberCaseInsensitive(SegObj, TEXT("endPercent"), SNum) || TryGetNumberCaseInsensitive(SegObj, TEXT("end"), SNum)) { Seg.EndPercent = static_cast<float>(SNum); }
+					if (TryGetColor(SegObj, TEXT("color"), SCol) || TryGetColor(SegObj, TEXT("segmentColor"), SCol)) { Seg.SegmentColor = SCol; }
+					if (TryGetStringCaseInsensitive(SegObj, TEXT("ribbonStyle"), SStr) || TryGetStringCaseInsensitive(SegObj, TEXT("materialStyle"), SStr))
+					{
+						Seg.bOverrideMaterialStyle = true;
+						Seg.MaterialStyle = ParseRibbonStyle(SStr, InOut.MaterialStyle);
+					}
+					if (TryGetStringCaseInsensitive(SegObj, TEXT("patternMode"), SStr) || TryGetStringCaseInsensitive(SegObj, TEXT("pattern"), SStr))
+					{
+						Seg.bOverridePatternMode = true;
+						Seg.PatternMode = ParsePatternMode(SStr, InOut.PatternMode);
+					}
+					InOut.SegmentOverrides.Add(Seg);
+				}
+			}
+		}
 		if (TryGetStringCaseInsensitive(StyleObj, TEXT("customMaterial"), Str) && !Str.IsEmpty())
 		{
 			InOut.CustomMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(Str));

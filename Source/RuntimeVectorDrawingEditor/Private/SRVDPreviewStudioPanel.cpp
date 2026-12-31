@@ -17,6 +17,7 @@
 #include "RVDMaterialPresetLibrary.h"
 #include "RVDPOIActor.h"
 #include "RVDPrimitivesComponent.h"
+#include "RVDStaticMeshBaker.h"
 #include "RVDVectorShapeActor.h"
 #include "ScopedTransaction.h"
 #include "Selection.h"
@@ -174,9 +175,17 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					+ SWrapBox::Slot()
 					[
 						MakeToolButton(
-							LOCTEXT("BtnRebakeMat", "重烘焙22材质+预设表"),
-							LOCTEXT("TipRebakeMat", "重新生成并保存插件全部 22 套内置材质（10套条带 + 2套管道 + 2套区域 + 7套围墙 + 1套POI）与 30 行关键字 DataTable"),
+							LOCTEXT("BtnRebakeMat", "重烘焙27材质+预设表"),
+							LOCTEXT("TipRebakeMat", "重新生成并保存插件全部 27 套内置材质（15套条带 + 2套管道 + 2套区域 + 7套围墙 + 1套POI）与 38 行关键字 DataTable"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnRebuildAllBuiltInMaterialsClicked))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(
+							LOCTEXT("BtnBakeStaticMesh", "烘焙为StaticMesh"),
+							LOCTEXT("TipBakeStaticMesh", "将当前选中的 RVD 矢量图形完整保留 UV0/UV1/顶点色与多材质槽烘焙为标准 UStaticMesh 资产到 /Game/RVD_BakedMeshes/"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnBakeShapeToStaticMeshClicked),
+							TAttribute<bool>::CreateSP(this, &SRVDPreviewStudioPanel::HasActiveShapeActor))
 					]
 					+ SWrapBox::Slot()
 					[
@@ -323,6 +332,37 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					[
 						MakeToolButton(LOCTEXT("RibSlimArrow", "条带:纤细箭头"), LOCTEXT("TipRibSlimArrow", "参考 PathTracer：纤细带杆矢量小箭头 → 阵列"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::SlimArrowTrail))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibHollow", "条带:空心双边"), LOCTEXT("TipRibHollow", "复刻 Simple Path Tracer：空心双边轮廓线 + 燕尾箭头"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::HollowDoubleOutline))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibOccluded", "条带:遮挡变色"), LOCTEXT("TipRibOccluded", "复刻 Simple Path Tracer：前景实线，被柱体/建筑遮挡自动变为异色透视虚线"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::ShadedOccludedXRay))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibTicks", "条带:横向刻度"), LOCTEXT("TipRibTicks", "复刻 Simple Path Tracer：横向刻度短杠 / ×交叉 / +十字 / 铁道枕木 + 纯着色器起止端标"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::TransverseTicks))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibCyberHex", "条带:赛博蜂窝"), LOCTEXT("TipRibCyberHex", "概念图1复刻：绯红裂变双框六边形蜂窝 + 闪烁LED点阵 + 边缘激光彗星丝"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::CyberHexStream))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibHoloData", "条带:全息数据幕"), LOCTEXT("TipRibHoloData", "概念图2复刻：3层半透玻璃HUD数据卡 + 警示红条 + 炽热流金银白光轨（绝配立式丝带）"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::HoloDataStream))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibOrientation", "切换立式/3D爬墙"), LOCTEXT("TipRibOrientation", "在 贴地水平 -> 立式垂直悬浮丝带 -> 3D表面贴合爬墙 之间循环切换"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnCycleRibbonOrientationClicked),
+							TAttribute<bool>::CreateSP(this, &SRVDPreviewStudioPanel::HasActiveShapeActor))
 					]
 					+ SWrapBox::Slot()
 					[
@@ -798,6 +838,43 @@ FReply SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked(const ERVDRibbo
 		ShapeActor->RibbonStyle.PatternMode = ERVDRibbonPatternMode::FlowChevron;
 		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
 		break;
+	case ERVDRibbonMaterialStyle::HollowDoubleOutline:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(0.24f, 0.86f, 1.0f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.28f;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = true;
+		ShapeActor->RibbonStyle.bSwallowtailArrowBase = true;
+		break;
+	case ERVDRibbonMaterialStyle::ShadedOccludedXRay:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(1.0f, 0.56f, 0.14f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.OccludedColor = FLinearColor(0.14f, 0.96f, 0.42f, 0.90f);
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.28f;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = true;
+		break;
+	case ERVDRibbonMaterialStyle::TransverseTicks:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(0.98f, 0.78f, 0.24f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.26f;
+		ShapeActor->RibbonStyle.StartCapMark = ERVDRibbonEndCapMark::TBar;
+		ShapeActor->RibbonStyle.EndCapMark = ERVDRibbonEndCapMark::CrossX;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
+		break;
+	case ERVDRibbonMaterialStyle::CyberHexStream:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(1.0f, 0.14f, 0.22f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.45f;
+		ShapeActor->RibbonStyle.WidthCm = FMath::Max(ShapeActor->RibbonStyle.WidthCm, 220.0f);
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
+		break;
+	case ERVDRibbonMaterialStyle::HoloDataStream:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(1.0f, 0.92f, 0.82f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.40f;
+		ShapeActor->RibbonStyle.OrientationMode = ERVDRibbonOrientationMode::VerticalUpright;
+		ShapeActor->RibbonStyle.WidthCm = FMath::Max(ShapeActor->RibbonStyle.WidthCm, 220.0f);
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
+		break;
 	default:
 		break;
 	}
@@ -900,6 +977,65 @@ FReply SRVDPreviewStudioPanel::OnToggleThroughWallClicked()
 		DetailsView->ForceRefresh();
 	}
 	SetStatusFeedback(ShapeActor->RibbonStyle.bThroughWall ? TEXT("已启用 ThroughWall 透视穿墙材质。") : TEXT("已切回标准遮挡深度条带材质。"));
+	return FReply::Handled();
+}
+
+FReply SRVDPreviewStudioPanel::OnCycleRibbonOrientationClicked()
+{
+	ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor();
+	if (!IsValid(ShapeActor))
+	{
+		return FReply::Handled();
+	}
+
+	const FScopedTransaction Transaction(LOCTEXT("TxnCycleRVDRibbonOrient", "切换 RVD 条带空间展开朝向模式"));
+	ShapeActor->Modify();
+	ShapeActor->ShapeType = ERVDPrimitiveType::Ribbon;
+	switch (ShapeActor->RibbonStyle.OrientationMode)
+	{
+	case ERVDRibbonOrientationMode::FlatGround:
+		ShapeActor->RibbonStyle.OrientationMode = ERVDRibbonOrientationMode::VerticalUpright;
+		break;
+	case ERVDRibbonOrientationMode::VerticalUpright:
+		ShapeActor->RibbonStyle.OrientationMode = ERVDRibbonOrientationMode::Surface3DFollow;
+		break;
+	default:
+		ShapeActor->RibbonStyle.OrientationMode = ERVDRibbonOrientationMode::FlatGround;
+		break;
+	}
+	ShapeActor->RebuildShape();
+	if (DetailsView.IsValid())
+	{
+		DetailsView->ForceRefresh();
+	}
+	const TCHAR* ModeLabel = (ShapeActor->RibbonStyle.OrientationMode == ERVDRibbonOrientationMode::VerticalUpright)
+		? TEXT("立式垂直悬浮丝带 (VerticalUpright)")
+		: ((ShapeActor->RibbonStyle.OrientationMode == ERVDRibbonOrientationMode::Surface3DFollow)
+			? TEXT("3D 表面贴合爬墙 (Surface3DFollow)")
+			: TEXT("贴地水平展开 (FlatGround)"));
+	SetStatusFeedback(FString::Printf(TEXT("已切换条带朝向模式为：%s"), ModeLabel));
+	return FReply::Handled();
+}
+
+FReply SRVDPreviewStudioPanel::OnBakeShapeToStaticMeshClicked()
+{
+	ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor();
+	if (!IsValid(ShapeActor))
+	{
+		SetStatusFeedback(TEXT("请先选中一个 ARVDVectorShapeActor 再执行 StaticMesh 烘焙。"));
+		return FReply::Handled();
+	}
+
+	FString BakeErr;
+	UStaticMesh* BakedMesh = URVDStaticMeshBaker::BakeShapeActorToStaticMesh(ShapeActor, FString(), true, BakeErr);
+	if (IsValid(BakedMesh))
+	{
+		SetStatusFeedback(FString::Printf(TEXT("StaticMesh 烘焙成功！已保存资产：%s"), *BakedMesh->GetPathName()));
+	}
+	else
+	{
+		SetStatusFeedback(FString::Printf(TEXT("StaticMesh 烘焙失败：%s"), *BakeErr));
+	}
 	return FReply::Handled();
 }
 
@@ -1007,7 +1143,7 @@ FReply SRVDPreviewStudioPanel::OnRebuildAllBuiltInMaterialsClicked()
 
 	SetStatusFeedback(bOk
 		? FString::Printf(TEXT("已重新烘焙并保存全部 %d 套内置材质 + 关键字预设表 DT_RVD_MaterialPresets，并刷新预览。"), SavedCount)
-		: FString::Printf(TEXT("内置材质或预设表重建存在异常（已保存 %d/16 套材质），请查看 Output Log。"), SavedCount));
+		: FString::Printf(TEXT("内置材质或预设表重建存在异常（已保存 %d/27 套材质），请查看 Output Log。"), SavedCount));
 	return FReply::Handled();
 }
 
@@ -1084,7 +1220,7 @@ void SRVDPreviewStudioPanel::RefreshMaterialPresetButtons()
 		MaterialPresetButtonsBox->AddSlot()
 		[
 			SNew(STextBlock)
-			.Text(LOCTEXT("NoMatPresetMatch", "未匹配到材质预设（如尚未烘焙请先点击上方“重烘焙16材质+预设表”）。"))
+			.Text(LOCTEXT("NoMatPresetMatch", "未匹配到材质预设（如尚未烘焙请先点击上方“重烘焙27材质+预设表”）。"))
 			.ColorAndOpacity(FSlateColor(FLinearColor(0.85f, 0.70f, 0.45f, 1.0f)))
 		];
 		return;

@@ -35,6 +35,8 @@ namespace RVDPrimCompInternal
 	static const FName Param_CornerBeamWidthCm(TEXT("CornerBeamWidthCm"));
 	static const FName Param_EndFadeRatio(TEXT("EndFadeRatio"));
 	static const FName Param_NodeRadiusCm(TEXT("NodeRadiusCm"));
+	static const FName Param_OccludedColor(TEXT("OccludedColor"));
+	static const FName Param_CapMarks(TEXT("CapMarks"));
 
 	static ERVDBuiltInMaterialSlot ResolveRibbonMaterialSlot(const FRVDRibbonStyle& Style)
 	{
@@ -58,6 +60,16 @@ namespace RVDPrimCompInternal
 			return ERVDBuiltInMaterialSlot::RibbonSymbolArray;
 		case ERVDRibbonMaterialStyle::SlimArrowTrail:
 			return ERVDBuiltInMaterialSlot::RibbonSlimArrow;
+		case ERVDRibbonMaterialStyle::HollowDoubleOutline:
+			return ERVDBuiltInMaterialSlot::RibbonHollowOutline;
+		case ERVDRibbonMaterialStyle::ShadedOccludedXRay:
+			return ERVDBuiltInMaterialSlot::RibbonOccludedXRay;
+		case ERVDRibbonMaterialStyle::TransverseTicks:
+			return ERVDBuiltInMaterialSlot::RibbonTransverseTicks;
+		case ERVDRibbonMaterialStyle::CyberHexStream:
+			return ERVDBuiltInMaterialSlot::RibbonCyberHexStream;
+		case ERVDRibbonMaterialStyle::HoloDataStream:
+			return ERVDBuiltInMaterialSlot::RibbonHoloDataStream;
 		case ERVDRibbonMaterialStyle::FlowStandard:
 		default:
 			return Style.bThroughWall
@@ -124,6 +136,16 @@ namespace RVDPrimCompInternal
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SymbolArray.M_RVD_Ribbon_SymbolArray");
 		case ERVDBuiltInMaterialSlot::RibbonSlimArrow:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SlimArrow.M_RVD_Ribbon_SlimArrow");
+		case ERVDBuiltInMaterialSlot::RibbonHollowOutline:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_HollowOutline.M_RVD_Ribbon_HollowOutline");
+		case ERVDBuiltInMaterialSlot::RibbonOccludedXRay:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_OccludedXRay.M_RVD_Ribbon_OccludedXRay");
+		case ERVDBuiltInMaterialSlot::RibbonTransverseTicks:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_TransverseTicks.M_RVD_Ribbon_TransverseTicks");
+		case ERVDBuiltInMaterialSlot::RibbonCyberHexStream:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CyberHexStream.M_RVD_Ribbon_CyberHexStream");
+		case ERVDBuiltInMaterialSlot::RibbonHoloDataStream:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_HoloDataStream.M_RVD_Ribbon_HoloDataStream");
 		case ERVDBuiltInMaterialSlot::PipeEnergy:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy");
 		case ERVDBuiltInMaterialSlot::PipeEnergyHelix:
@@ -316,7 +338,9 @@ void URVDVectorMeshComponent::ApplySectionMID(
 	const float CornerBeamStrength,
 	const float CornerBeamWidthCm,
 	const float EndFadeRatio,
-	const float NodeRadiusCm)
+	const float NodeRadiusCm,
+	const FLinearColor& OccludedColor,
+	const float CapMarksEncoded)
 {
 	UProceduralMeshComponent* MeshComp = EnsureMeshComponent();
 	if (!IsValid(MeshComp) || !IsValid(BaseMaterial))
@@ -378,6 +402,8 @@ void URVDVectorMeshComponent::ApplySectionMID(
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CornerBeamWidthCm, FMath::Clamp(CornerBeamWidthCm, 4.0f, 200.0f));
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_EndFadeRatio, FMath::Clamp(EndFadeRatio, 0.0f, 0.45f));
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_NodeRadiusCm, FMath::Clamp(NodeRadiusCm, 4.0f, 300.0f));
+		MID->SetVectorParameterValue(RVDPrimCompInternal::Param_OccludedColor, OccludedColor);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CapMarks, CapMarksEncoded);
 		MeshComp->SetMaterial(SectionIndex, MID);
 	}
 	else
@@ -412,7 +438,9 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 	const float CornerBeamStrength,
 	const float CornerBeamWidthCm,
 	const float EndFadeRatio,
-	const float NodeRadiusCm)
+	const float NodeRadiusCm,
+	const FLinearColor& OccludedColor,
+	const float CapMarksEncoded)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_VectorMeshCommitSection);
 
@@ -476,7 +504,9 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 		CornerBeamStrength,
 		CornerBeamWidthCm,
 		EndFadeRatio,
-		NodeRadiusCm);
+		NodeRadiusCm,
+		OccludedColor,
+		CapMarksEncoded);
 	SectionTriangleCounts.Add(SectionIndex, MeshData.GetTriangleCount());
 	SectionVertexCounts.Add(SectionIndex, MeshData.Vertices.Num());
 	return true;
@@ -526,6 +556,131 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 	const FRVDRibbonStyle& Style,
 	const int32 SectionIndex)
 {
+	const float CapMarksEncoded = static_cast<float>(static_cast<uint8>(Style.StartCapMark) + static_cast<uint8>(Style.EndCapMark) * 8);
+	const float ComputedNodeRadiusCm = FMath::Max(8.0f, Style.WidthCm * 0.5f * FMath::Clamp(Style.NodeRadiusRatio, 0.15f, 0.95f));
+
+	// 若配置了 SegmentOverrides（分段独立配色/材质覆写，参考 Simple Path Tracer Colored Segmented Path），自动拆分多 Section 构建
+	if (Style.SegmentOverrides.Num() > 0 && Style.EndType != ERVDRibbonEndType::ClosedLoop)
+	{
+		// 先对整条路径应用全局 Trim / MaxDistance，使各段百分比相对全局有效路径对齐
+		TArray<FVector> GlobalPts = LocalPoints;
+		if (Style.RemoveShortEndSegmentCm > 1e-2f && GlobalPts.Num() > 2)
+		{
+			TArray<FVector> Cleaned;
+			FRVDGeometryBuilder::RemoveSmallEndSegments(GlobalPts, Style.RemoveShortEndSegmentCm, true, Cleaned);
+			GlobalPts = MoveTemp(Cleaned);
+		}
+		if (Style.TrimStartPercent > 1e-4f || Style.TrimEndPercent < 1.0f - 1e-4f)
+		{
+			TArray<FVector> Trimmed;
+			FRVDGeometryBuilder::TrimPolylineByPercent(GlobalPts, Style.TrimStartPercent, Style.TrimEndPercent, Trimmed);
+			GlobalPts = MoveTemp(Trimmed);
+		}
+		if (Style.MaxDistanceCm > 1e-2f && GlobalPts.Num() >= 2)
+		{
+			TArray<FVector> Limited;
+			FRVDGeometryBuilder::LimitPolylineByDistance(GlobalPts, Style.MaxDistanceCm, Limited);
+			GlobalPts = MoveTemp(Limited);
+		}
+
+		// 清理潜在残留的旧段
+		TArray<int32> ExistingSections;
+		SectionTriangleCounts.GetKeys(ExistingSections);
+		for (const int32 OldSec : ExistingSections)
+		{
+			if (OldSec >= SectionIndex)
+			{
+				ClearSection(OldSec);
+			}
+		}
+
+		int32 BuiltCount = 0;
+		int32 TotalTris = 0;
+		int32 TotalVerts = 0;
+		double TotalLenCm = 0.0;
+		double TotalAreaCm2 = 0.0;
+
+		const int32 NumSegs = Style.SegmentOverrides.Num();
+		for (int32 i = 0; i < NumSegs; ++i)
+		{
+			const FRVDRibbonSegmentOverride& Seg = Style.SegmentOverrides[i];
+			TArray<FVector> SegPts;
+			FRVDGeometryBuilder::TrimPolylineByPercent(GlobalPts, Seg.StartPercent, Seg.EndPercent, SegPts);
+			if (SegPts.Num() < 2)
+			{
+				continue;
+			}
+
+			FRVDRibbonStyle SegStyle = Style;
+			SegStyle.SegmentOverrides.Reset();
+			SegStyle.ColorGradientStops.Reset();
+			SegStyle.TrimStartPercent = 0.0f;
+			SegStyle.TrimEndPercent = 1.0f;
+			SegStyle.MaxDistanceCm = 0.0f;
+			SegStyle.RemoveShortEndSegmentCm = 0.0f;
+			SegStyle.StartColor = Seg.SegmentColor;
+			SegStyle.EndColor = Seg.SegmentColor;
+			SegStyle.bEnableEndArrowHead = (i == NumSegs - 1) ? Style.bEnableEndArrowHead : false;
+			if (Seg.bOverrideMaterialStyle)
+			{
+				SegStyle.CustomMaterial.Reset();
+				SegStyle.MaterialStyle = Seg.MaterialStyle;
+			}
+			if (Seg.bOverridePatternMode)
+			{
+				SegStyle.PatternMode = Seg.PatternMode;
+			}
+
+			FRVDMeshData SegMesh;
+			if (!FRVDGeometryBuilder::BuildRibbonMesh(SegPts, SegStyle, SegMesh))
+			{
+				continue;
+			}
+
+			const ERVDBuiltInMaterialSlot SegSlot = RVDPrimCompInternal::ResolveRibbonMaterialSlot(SegStyle);
+			UMaterialInterface* SegMat = ResolveMaterialForSlot(SegStyle.CustomMaterial, SegSlot);
+			const float SegCapMarks = static_cast<float>(
+				(i == 0 ? static_cast<uint8>(Style.StartCapMark) : 0)
+				+ ((i == NumSegs - 1) ? static_cast<uint8>(Style.EndCapMark) : 0) * 8);
+
+			if (CommitMeshDataToSection(
+				SegMesh,
+				SectionIndex + BuiltCount,
+				SegMat,
+				SegStyle.StartColor,
+				SegStyle.EmissiveStrength,
+				SegStyle.Opacity,
+				SegStyle.AnimSpeed,
+				1.0f,
+				static_cast<float>(static_cast<uint8>(SegStyle.PatternMode)),
+				SegStyle.DashRatio,
+				1.0f,
+				0.22f,
+				0.0f,
+				32.0f,
+				SegStyle.EndFadeRatio,
+				ComputedNodeRadiusCm,
+				SegStyle.OccludedColor,
+				SegCapMarks))
+			{
+				++BuiltCount;
+				TotalTris += SegMesh.GetTriangleCount();
+				TotalVerts += SegMesh.Vertices.Num();
+				TotalLenCm += SegMesh.PerimeterOrLengthCm;
+				TotalAreaCm2 += SegMesh.TriangulatedAreaCm2;
+			}
+		}
+
+		LastLengthOrPerimeterCm = static_cast<float>(TotalLenCm);
+		LastAreaSquareMeters = static_cast<float>(TotalAreaCm2 * 0.0001);
+		bLastBuildSucceeded = (BuiltCount > 0);
+		LastBuildSummary = bLastBuildSucceeded
+			? FString::Printf(TEXT("成功 | 分段条带(%d段) | %d 面 / %d 顶点 | 长 %.2fm | 宽 %.0fcm"),
+				BuiltCount, TotalTris, TotalVerts, LastLengthOrPerimeterCm * 0.01f, Style.WidthCm)
+			: TEXT("失败: 分段条带未产出有效段");
+		return bLastBuildSucceeded;
+	}
+
 	FRVDMeshData MeshData;
 	if (!FRVDGeometryBuilder::BuildRibbonMesh(LocalPoints, Style, MeshData))
 	{
@@ -542,7 +697,6 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 
 	const ERVDBuiltInMaterialSlot MatSlot = RVDPrimCompInternal::ResolveRibbonMaterialSlot(Style);
 	UMaterialInterface* BaseMat = ResolveMaterialForSlot(Style.CustomMaterial, MatSlot);
-	const float ComputedNodeRadiusCm = FMath::Max(8.0f, Style.WidthCm * 0.5f * FMath::Clamp(Style.NodeRadiusRatio, 0.15f, 0.95f));
 
 	const bool bCommitted = CommitMeshDataToSection(
 		MeshData,
@@ -560,7 +714,9 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 		0.0f,
 		32.0f,
 		Style.EndFadeRatio,
-		ComputedNodeRadiusCm);
+		ComputedNodeRadiusCm,
+		Style.OccludedColor,
+		CapMarksEncoded);
 	bLastBuildSucceeded = bCommitted;
 	LastBuildSummary = bCommitted
 		? FString::Printf(TEXT("成功 | 条带 | %d 面 / %d 顶点 | 长 %.2fm | 宽 %.0fcm"),

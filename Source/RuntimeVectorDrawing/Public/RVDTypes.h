@@ -137,7 +137,73 @@ enum class ERVDRibbonMaterialStyle : uint8
 	/** 空心符号阵列线（M_RVD_Ribbon_SymbolArray，由 PatternMode 切换 空心圆环○ / 空心菱形◇ / 空心方框□ / 圆珠链●） */
 	HollowSymbolTrail    = 8 UMETA(DisplayName = "空心符号阵列线(○/◇/□/●)"),
 	/** 纤细战术小箭头阵列线（M_RVD_Ribbon_SlimArrow，带箭杆纤细箭头 → / 密集迷你双箭头 »） */
-	SlimArrowTrail       = 9 UMETA(DisplayName = "纤细战术箭头阵列(→/»)")
+	SlimArrowTrail       = 9 UMETA(DisplayName = "纤细战术箭头阵列(→/»)"),
+	/** 空心双描边条带（M_RVD_Ribbon_HollowOutline，参考 Simple Path Tracer 空心双轨边框与燕尾箭头绝配） */
+	HollowDoubleOutline  = 10 UMETA(DisplayName = "空心双描边条带(HollowOutline)"),
+	/** 单Pass遮挡自动变色/变虚线（M_RVD_Ribbon_OccludedXRay，前景实线、被墙体/柱子遮挡自动变 OccludedColor 虚线） */
+	ShadedOccludedXRay   = 11 UMETA(DisplayName = "遮挡自动变色虚线(OccludedXRay)"),
+	/** 横向刻度/枕木/十字标尺线（M_RVD_Ribbon_TransverseTicks，0=横向枕木 / 1=×阵 / 2=+阵 / 3=双轨梯格） */
+	TransverseTicks      = 12 UMETA(DisplayName = "横向枕木/十字标尺线(Ticks)"),
+	/** 科技蜂窝数字流光带（M_RVD_Ribbon_CyberHexStream，不规则渐散发光六边形晶格 + 格内LED点阵 + 边缘激光流丝） */
+	CyberHexStream       = 13 UMETA(DisplayName = "科技蜂窝数字流光带(CyberHex)"),
+	/** 全息数据流环形光轨幕（M_RVD_Ribbon_HoloDataStream，透明HUD数据窗口框 + 警示进度条 + 流金银白星芒高速光轨） */
+	HoloDataStream       = 14 UMETA(DisplayName = "全息数据流光轨幕(HoloDataStream)")
+};
+
+/** 条带空间展开朝向模式 */
+UENUM(BlueprintType)
+enum class ERVDRibbonOrientationMode : uint8
+{
+	/** 贴地水平展开（默认，Clipper2 零折叠自交剪除 + 极坐标连续 UV） */
+	FlatGround      = 0 UMETA(DisplayName = "贴地水平展开(默认)"),
+	/** 立式垂直悬浮丝带（参考 Simple Path Tracer Vertical Path，沿 +Z 垂直立起，WidthCm 作为带高） */
+	VerticalUpright = 1 UMETA(DisplayName = "立式垂直悬浮丝带(Vertical)"),
+	/** 3D 表面自适应贴合丝带（支持水平地面 + 90°垂直墙面连续爬升折弯，按 Bishop/表面法线展开） */
+	Surface3DFollow = 2 UMETA(DisplayName = "3D表面贴合爬墙丝带(Surface3D)")
+};
+
+/** 条带起止端纯材质符号标记（零额外几何体，经 UV1.x 与标量编码着色） */
+UENUM(BlueprintType)
+enum class ERVDRibbonEndCapMark : uint8
+{
+	None     = 0 UMETA(DisplayName = "无端帽标记"),
+	TBar     = 1 UMETA(DisplayName = "横杠端点(T-Bar)"),
+	OpenRing = 2 UMETA(DisplayName = "空心圆环(Ring)"),
+	CrossX   = 3 UMETA(DisplayName = "交叉十字(X)"),
+	SolidDot = 4 UMETA(DisplayName = "发光圆点(Dot)")
+};
+
+/** 条带分段独立配色/材质覆写规则（参考 Simple Path Tracer Colored Segmented Path） */
+USTRUCT(BlueprintType)
+struct RUNTIMEVECTORDRAWING_API FRVDRibbonSegmentOverride
+{
+	GENERATED_BODY()
+
+	/** 本段起始位置占全长百分比 [0..1] */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Segment", meta = (DisplayName = "起始占比(0~1)", ClampMin = "0.0", ClampMax = "1.0"))
+	float StartPercent = 0.0f;
+
+	/** 本段结束位置占全长百分比 [0..1] */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Segment", meta = (DisplayName = "结束占比(0~1)", ClampMin = "0.0", ClampMax = "1.0"))
+	float EndPercent = 1.0f;
+
+	/** 本段独立颜色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Segment", meta = (DisplayName = "本段颜色"))
+	FLinearColor SegmentColor = FLinearColor(0.14f, 0.84f, 1.0f, 1.0f);
+
+	/** 是否覆盖本段条带材质风格 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Segment", meta = (DisplayName = "覆盖材质风格"))
+	bool bOverrideMaterialStyle = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Segment", meta = (DisplayName = "本段材质风格", EditCondition = "bOverrideMaterialStyle", EditConditionHides))
+	ERVDRibbonMaterialStyle MaterialStyle = ERVDRibbonMaterialStyle::FlowStandard;
+
+	/** 是否覆盖本段图案变体 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Segment", meta = (DisplayName = "覆盖线型变体"))
+	bool bOverridePatternMode = false;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Segment", meta = (DisplayName = "本段线型变体", EditCondition = "bOverridePatternMode", EditConditionHides))
+	ERVDRibbonPatternMode PatternMode = ERVDRibbonPatternMode::FlowChevron;
 };
 
 /** 多边形/圆形 3D 围墙内置示例材质风格（零外部依赖纯程序化 HLSL，参考 MapBorderCollection 经典边界风格） */
@@ -188,8 +254,12 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 {
 	GENERATED_BODY()
 
-	/** 条带总宽度（cm）；无论拉多宽，均通过 Clipper2 自动算交点并消除拐角折叠穿模 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "条带总宽度(cm)", ClampMin = "4.0", Units = "cm"))
+	/** 条带空间展开朝向模式（贴地水平 / 立式垂直丝带 / 3D 表面爬墙贴合） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "条带展开朝向模式"))
+	ERVDRibbonOrientationMode OrientationMode = ERVDRibbonOrientationMode::FlatGround;
+
+	/** 条带总宽度（cm；立式垂直丝带模式下代表垂直丝带高度） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "条带总宽度/立式高度(cm)", ClampMin = "4.0", Units = "cm"))
 	float WidthCm = 140.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "拐角连接样式"))
@@ -252,6 +322,26 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Arrow", meta = (DisplayName = "箭头宽度倍率", ClampMin = "1.2", ClampMax = "4.0", EditCondition = "EndType != ERVDRibbonEndType::ClosedLoop && bEnableEndArrowHead", EditConditionHides))
 	float ArrowWidthRatio = 2.15f;
 
+	/** 是否给末端箭头底部增加燕尾凹口（Swallowtail Arrow，搭配空心双描边材质尤为精致） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Arrow", meta = (DisplayName = "箭头底边燕尾凹口(Swallowtail)", EditCondition = "EndType != ERVDRibbonEndType::ClosedLoop && bEnableEndArrowHead && OrientationMode == ERVDRibbonOrientationMode::FlatGround", EditConditionHides))
+	bool bSwallowtailArrowBase = false;
+
+	/** 动态路径裁剪起始百分比 [0..1]（可用于 Sequencer / 运行时路径收缩动画） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Trim", meta = (DisplayName = "路径裁剪起点占比(0~1)", ClampMin = "0.0", ClampMax = "0.99"))
+	float TrimStartPercent = 0.0f;
+
+	/** 动态路径裁剪结束百分比 [0..1]（可用于 Sequencer / 运行时路径生长动画） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Trim", meta = (DisplayName = "路径裁剪终点占比(0~1)", ClampMin = "0.01", ClampMax = "1.0"))
+	float TrimEndPercent = 1.0f;
+
+	/** 最大路径显示长度上限（cm，<=0 表示不限制；参考 Simple Path Tracer LimitByDistance） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Trim", meta = (DisplayName = "最大路径长度限制(cm,0不限)", ClampMin = "0.0", Units = "cm"))
+	float MaxDistanceCm = 0.0f;
+
+	/** 自动清除首尾过短碎段的阈值（cm，<=0 关闭；参考 RemoveSmallSegments） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Trim", meta = (DisplayName = "清除首尾碎段阈值(cm,0关闭)", ClampMin = "0.0", Units = "cm"))
+	float RemoveShortEndSegmentCm = 0.0f;
+
 	/** 是否额外生成朝下底面（仰视透视空中弧线时可开启） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "生成双面(含底面)"))
 	bool bGenerateBottomFace = false;
@@ -267,6 +357,26 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "终点颜色"))
 	FLinearColor EndColor = FLinearColor(0.12f, 0.56f, 0.96f, 1.0f);
+
+	/** 可选多停靠点彩色渐变数组（>=2 个颜色时替代起止双色，沿路径等距平滑插值彩虹/多段渐变） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "多色渐变停靠点(空用双色)"))
+	TArray<FLinearColor> ColorGradientStops;
+
+	/** 可选按区间拆分的分段独立配色/材质覆写列表（参考 Simple Path Tracer Colored Segmented Path） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "分段独立配色/材质覆写"))
+	TArray<FRVDRibbonSegmentOverride> SegmentOverrides;
+
+	/** 遮挡段透视变色（仅 ShadedOccludedXRay 材质生效：前景画主色实线，被柱子/建筑遮挡自动切换本色虚线） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "被遮挡透视段颜色(Occluded)", EditCondition = "MaterialStyle == ERVDRibbonMaterialStyle::ShadedOccludedXRay", EditConditionHides))
+	FLinearColor OccludedColor = FLinearColor(0.10f, 0.94f, 0.58f, 0.85f);
+
+	/** 起点纯材质符号标记（T-Bar / 空心圆环 / 交叉× / 圆点） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "起点端帽符号"))
+	ERVDRibbonEndCapMark StartCapMark = ERVDRibbonEndCapMark::None;
+
+	/** 终点纯材质符号标记（T-Bar / 空心圆环 / 交叉× / 圆点） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "终点端帽符号"))
+	ERVDRibbonEndCapMark EndCapMark = ERVDRibbonEndCapMark::None;
 
 	/** 流动脉冲/箭头动画速度（0 = 静止，>0 沿正向流动；驱动 M_RVD_RibbonFlow 的 AnimSpeed） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "流光动画速度", ClampMin = "-10.0", ClampMax = "10.0"))

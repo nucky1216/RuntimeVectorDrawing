@@ -3,7 +3,7 @@
 	"Version": 1,
 	"VersionName": "1.0",
 	"FriendlyName": "Runtime Vector Drawing",
-	"Description": "零第三方依赖通用运行时与编辑期 3D 矢量标绘插件：支持 POI 点位图标、无折叠宽条带线（Clipper2 + CDT）、防扭转倒角 3D 管道线、自交净化多边形面与 3D 围墙、圆形/椭圆雷达区域、顶点竖向光束、16 套程序化材质与关键字预设表、标准 JSON 几何生成接口及运行时鼠标动态绘制。",
+	"Description": "零第三方依赖通用运行时与编辑期 3D 矢量标绘插件：支持 POI 点位图标、无折叠宽条带线（Clipper2 + CDT、立式与3D爬墙、多段异材质、多停点渐变、燕尾箭头）、防扭转倒角 3D 管道线、自交净化多边形面与 3D 围墙（纯材质墙角光柱）、圆形/椭圆雷达区域、27 套零贴图程序化材质与 38 条关键字预设表、路径工具库、StaticMesh 烘焙器、标准 JSON 几何生成接口及运行时鼠标动态绘制。",
 	"Category": "Rendering",
 	"CreatedBy": "Antigravity",
 	"CreatedByURL": "",

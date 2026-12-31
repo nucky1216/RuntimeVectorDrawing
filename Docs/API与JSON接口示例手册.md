@@ -4,7 +4,7 @@
 >
 > 同时，插件内置基于 UE 反射与 `CustomThunk` 的**零依赖可选桥接节点**：若宿主项目已安装 `JsonLibrary`（`FJsonLibraryObject` / `FJsonLibraryList` / `FJsonLibraryValue`），或使用 UE 5.3 原生 `FJsonObjectWrapper`，抑或自定义 `USTRUCT`，均可**直接把结构体拖进蓝图引脚（或调用 C++ `SpawnFromStruct<T>`），连 `Stringify` 都不用手动连**（见 [§4.3 零依赖可选结构体自动桥接](#43-零依赖可选结构体自动桥接jsonlibrary--jsonobjectwrapper--自定义-ustruct)）。
 
-![全品类几何与 22 套内置材质全景总览](Images/overview_all_materials_and_geometries.jpg)
+![全品类几何与 27 套内置材质全景总览](Images/overview_all_materials_and_geometries.jpg)
 
 ---
 
@@ -29,7 +29,8 @@
    - [5.2 `URVDMaterialPresetLibrary`（DataTable 关键字查表换肤）](#52-urvdmaterialpresetlibrarydatatable-关键字查表换肤)
    - [5.3 `URVDVectorMeshComponent`（零额外 Actor 单组件多段渲染）](#53-urvdvectormeshcomponent零额外-actor-单组件多段渲染)
    - [5.4 `FRVDGeometryBuilder`（纯数学离屏/多线程几何构建）](#54-frvdgeometrybuilder纯数学离屏多线程几何构建)
-6. [内置 30 条材质预设 `PresetKey`、实机图鉴与关键字速查表](#6-内置-30-条材质预设-presetkey实机图鉴与关键字速查表)
+   - [5.5 `URVDPathUtilityLibrary`（路径裁剪/限长/采样工具库）与 `URVDStaticMeshBaker`（静态网格烘焙器）](#55-urvdpathutilitylibrary路径裁剪限长采样工具库与-urvdstaticmeshbaker静态网格烘焙器)
+6. [内置 38 条材质预设 `PresetKey`、实机图鉴与关键字速查表](#6-内置-38-条材质预设-presetkey实机图鉴与关键字速查表)
 
 ---
 
@@ -84,19 +85,27 @@
 
 | 字段名（支持别名） | 类型 | 默认值 / 可选值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `widthCm` / `width` | number | `140` | 条带总宽（cm），支持超宽急弯零折叠重构 |
+| `orientationMode` / `orientation` | string | `"FlatGround"` / `"VerticalUpright"` / `"Surface3DFollow"` | 空间展开朝向：**贴地水平** / **立式垂直悬浮丝带（`widthCm` 作为带高）** / **3D 表面爬墙贴合（支持水平地面 + 90° 竖墙连续攀升）** |
+| `widthCm` / `width` | number | `140` | 条带总宽（cm，立式模式下为丝带高度），支持超宽急弯零折叠重构 |
 | `joinType` | string | `"Round"` / `"Square"` / `"Miter"` | 拐角衔接样式（极坐标扇区连续 UV 展开） |
 | `endType` | string | `"Butt"` / `"Round"` / `"Square"` / `"ClosedLoop"` | 起止端帽形态（`ClosedLoop` 首尾闭合） |
 | `cornerFilletRadiusCm` / `filletRadiusCm` | number | `0` | 中心折线拐角倒角半径（`>0` 生效） |
 | `cornerArcSegments` | int | `6` | 拐角倒角分段数：**`1` = 45° 斜切角（`ChamferedCorner`）**，`2~16` = 平滑圆角（`RoundCorner`） |
-| `ribbonStyle` / `materialStyle` | string | `"FlowStandard"` | 10 套内置条带风格（`"FlowStandard"` / `"ThroughWall"` / `"Laser"` / `"Warning"` / **`"NeonGlow"`** / **`"Comet"`** / **`"CornerNodes"`** / **`"DashDot"`** / **`"HollowRing"`** / **`"SlimArrow"`**，亦支持中文如 `"霓虹"`、`"彗星"`、`"拐点"`、`"点划"`、`"圆环"`、`"小箭头"`） |
-| `patternMode` / `pattern` | string | `"FlowChevron"` / `"Dashed"` / `"Dotted"` / `"Solid"` | 线型/符号变体：`FlowStandard` 下为流光/虚线/圆点/实线；`HollowRing`（`SymbolArray`）下为 **`0=空心圆环○ / 1=空心菱形◇ / 2=空心方框□ / 3=圆珠链●`**；`SlimArrow` 下为 **`0=带杆细箭头→ / >=1=迷你双箭头»`** |
+| `ribbonStyle` / `materialStyle` | string | `"FlowStandard"` | **15 套内置条带风格**：`"FlowStandard"` / `"ThroughWall"` / `"Laser"` / `"Warning"` / `"NeonGlow"` / `"Comet"` / `"CornerNodes"` / `"DashDot"` / `"HollowRing"` / `"SlimArrow"` / **`"HollowOutline"`** / **`"Occluded"`** / **`"Ticks"`** / **`"CyberHex"`** / **`"HoloData"`**（支持中文关键字如 `"空心双边"`、`"遮挡"`、`"枕木"`、`"赛博蜂窝"`、`"全息数据"`） |
+| `patternMode` / `pattern` | string | `"FlowChevron"` / `"Dashed"` / `"Dotted"` / `"Solid"` | 线型/符号变体：`FlowStandard` 为流光/虚线/圆点/实线；`SymbolArray` 为 `○/◇/□/●`；`SlimArrow` 为 `→/»`；**`Ticks` 为 `0=横向刻度|||| / 1=×叉号阵 / 2=+十字阵 / 3=双轨铁道枕木|=|=|=`** |
 | `dashRatio` | number | `0.55` | 虚线/圆点/符号占空比（`0.15 ~ 0.88`） |
-| `endFadeRatio` / `endFade` | number | `0.0` | 起止端柔滑渐隐占比（参考 PathTracer `StartAndEndTranslucent`，`0` 关闭，`0.15 ~ 0.30` 柔和首尾淡入淡出） |
+| `endFadeRatio` / `endFade` | number | `0.0` | 起止端柔滑渐隐占比（`0` 关闭，`0.15 ~ 0.30` 柔和首尾淡入淡出） |
 | `nodeRadiusRatio` | number | `0.42` | 拐点信标圆环尺寸比例（仅 `CornerNodes` 风格生效，`0.15 ~ 0.95`） |
-| `endArrow` / `enableEndArrowHead` | bool | `true` | 末端是否布尔并集一体化实心箭头 |
+| `endArrow` / `enableEndArrowHead` | bool | `true` | 末端是否布尔并集一体化方向箭头 |
+| `swallowtail` / `swallowtailArrowBase` | bool | `false` | 末端箭头底边是否内凹形成锋利**燕尾凹口**（搭配 `HollowOutline` 尤为精致） |
 | `arrowLengthRatio` / `arrowWidthRatio` | number | `1.35` / `1.65` | 箭头长宽倍率 |
+| `trimStart` / `trimEnd` | number | `0.0` / `1.0` | 按路径总长占比动态裁剪显示区间 `[trimStart, trimEnd]`（适合生长/收缩动画） |
+| `maxDistanceCm` / `removeShortEndCm` | number | `0` / `0` | 最大路径长度截断上限（`>0` 生效）/ 自动剔除首尾微碎段阈值 |
 | `color` / `startColor` / `endColor` | color | 科技蓝 | 单色或起点→终点双色平滑渐变 |
+| `colorStops` / `colorGradientStops` | color[] | `[]` | 可选多停靠点彩色渐变数组（`>=2` 色时沿全线等距平滑插值彩虹/语义热力梯度） |
+| `segments` / `segmentOverrides` | object[] | `[]` | 分段独立配色/材质覆写数组，每项支持 `{startPercent, endPercent, color, ribbonStyle, patternMode}`（单 Actor 自动拆多 Section） |
+| `occludedColor` | color | 亮翠绿 | 仅 `Occluded`（`ShadedOccludedXRay`）生效：被建筑/柱体遮挡部分单 Pass 自动切换的透视虚线颜色 |
+| `startCapMark` / `endCapMark` | string | `"None"` | 纯着色器起止端标（零额外几何体）：`"None"` / `"TBar"` / `"OpenRing"` / `"CrossX"` / `"SolidDot"` |
 | `animSpeed` | number | `0.65` | 沿线流动速度（`0` 为静止） |
 | `emissiveStrength` / `opacity` | number | `0.92` / `0.78` | 自发光倍率 / 透明度 |
 | `throughWall` | bool | `false` | 是否开启穿透遮挡透视显示 |
@@ -104,9 +113,11 @@
 | `heightOffsetCm` | number | `5.0` | 贴地抬升防 Z-Fighting 高度 |
 | `customMaterial` | string | `""` | 自定义 UE 材质资产路径（软引用） |
 
-**PathTracer 风格 10 套条带全家族对比图**
+**15 套条带风格全家族对照图 & 高级几何特性专场**
 
-<img src="Images/overview_pathtracer_ribbon_styles.jpg" width="640" alt="PathTracer 10 套条带风格全家族对照" />
+<img src="Images/overview_pathtracer_ribbon_styles.jpg" width="640" alt="15 套条带风格全家族对照" />
+
+<img src="Images/feature_advanced_paths.jpg" width="640" alt="高级路径几何特性专场（多段异材质 / 彩虹渐变 / 立式丝带 / 3D 爬墙贴合）" />
 
 **示例 A：激光双轨核心流光宽条带**
 
@@ -167,6 +178,55 @@
     "animSpeed": 0.80
   }
 }
+```
+
+**示例 D：单 Pass 深度遮挡自动变色虚线（`Occluded`）+ 3 分段独立配色/异材质（`segments`）+ 概念图 2 立式轨道全息数据幕（`HoloData` + `VerticalUpright`）**
+
+<img src="Images/mat_24_ribbon_occluded_xray.jpg" width="480" alt="M_RVD_Ribbon_OccludedXRay 单 Pass 遮挡变色虚线" /> <img src="Images/mat_26_ribbon_cyber_hex_stream.jpg" width="480" alt="M_RVD_Ribbon_CyberHexStream 赛博蜂窝数据流带" /> <img src="Images/mat_27_ribbon_holo_data_stream.jpg" width="480" alt="M_RVD_Ribbon_HoloDataStream 立式全息数据流光幕环" />
+
+```json
+[
+  {
+    "type": "ribbon",
+    "points": [[0, 0, 50], [450, 0, 50], [450, 420, 50], [920, 420, 50]],
+    "style": {
+      "ribbonStyle": "Occluded",
+      "widthCm": 135,
+      "cornerFilletRadiusCm": 90,
+      "color": "#FF8C1AFF",
+      "occludedColor": "#18F56CFF",
+      "endArrow": true
+    }
+  },
+  {
+    "type": "ribbon",
+    "points": [[0, 700, 50], [400, 700, 50], [800, 700, 50], [1200, 700, 50]],
+    "style": {
+      "widthCm": 130,
+      "endArrow": true,
+      "swallowtail": true,
+      "segments": [
+        { "startPercent": 0.0,  "endPercent": 0.34, "color": "#FF2E52FF", "ribbonStyle": "NeonGlow" },
+        { "startPercent": 0.34, "endPercent": 0.67, "color": "#FFBE24FF", "ribbonStyle": "Ticks", "patternMode": "FlowChevron" },
+        { "startPercent": 0.67, "endPercent": 1.0,  "color": "#20F0A4FF", "ribbonStyle": "HollowOutline" }
+      ]
+    }
+  },
+  {
+    "type": "ribbon",
+    "smoothSpline": true,
+    "points": [[0, 1100, 60], [350, 1280, 60], [720, 1180, 60], [1050, 1340, 60]],
+    "style": {
+      "orientationMode": "VerticalUpright",
+      "ribbonStyle": "HoloData",
+      "widthCm": 180,
+      "uvTileLengthCm": 420,
+      "endArrow": false,
+      "color": "#FFEBD2FF",
+      "animSpeed": 0.72
+    }
+  }
+]
 ```
 
 ---
@@ -565,9 +625,32 @@ MeshComp->BuildCircleEllipseFromWorldCenter(Center, CircleStyle, /*Fill=*/ 6, /*
 - `FRVDGeometryBuilder::BuildPolygonMesh(BoundaryPoints, PolygonStyle, OutFill, &OutOutline, &OutWall, &OutCap)`
 - `FRVDGeometryBuilder::BuildCircleEllipseMesh(CenterPoint, CircleStyle, OutFill, &OutOutline, &OutWall, &OutCap)`
 
+### 5.5 `URVDPathUtilityLibrary`（路径裁剪/限长/采样工具库）与 `URVDStaticMeshBaker`（静态网格烘焙器）
+
+```cpp
+#include "RVDPathUtilityLibrary.h"
+
+const float TotalLenCm = URVDPathUtilityLibrary::ComputePathLength(RawPoints, false);
+const TArray<FVector> GrownPts = URVDPathUtilityLibrary::TrimPathByPercent(RawPoints, 0.0f, 0.65f);
+const TArray<FVector> ClampedPts = URVDPathUtilityLibrary::LimitPathByDistance(RawPoints, 1200.0f);
+const TArray<FVector> CleanPts = URVDPathUtilityLibrary::RemoveSmallEndSegments(RawPoints, 25.0f, true);
+FVector SampleLoc, SampleTan;
+URVDPathUtilityLibrary::GetPointAlongPathByPercent(RawPoints, 0.5f, SampleLoc, SampleTan);
+const TArray<FVector> FlyArcPts = URVDPathUtilityLibrary::BuildArcPathPoints(StartPos, EndPos, 280.0f, 24);
+```
+
+```cpp
+// 编辑器模块（RuntimeVectorDrawingEditor）：将任意 ARVDVectorShapeActor 烘焙为持久化 UStaticMesh（保留 UV0/UV1/顶点色与多材质槽）
+#include "RVDStaticMeshBaker.h"
+
+FString BakeErr;
+UStaticMesh* BakedAsset = URVDStaticMeshBaker::BakeShapeActorToStaticMesh(
+    MyShapeActor, TEXT("/Game/RVD_Baked/SM_CustomPath"), /*bSavePackageToDisk=*/ true, BakeErr);
+```
+
 ---
 
-## 6. 内置 30 条材质预设 `PresetKey`、实机图鉴与关键字速查表
+## 6. 内置 38 条材质预设 `PresetKey`、实机图鉴与关键字速查表
 
 数据表资产路径：`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`（行结构 `FRVDMaterialPresetRow`）：
 
@@ -589,6 +672,14 @@ MeshComp->BuildCircleEllipseFromWorldCenter(Center, CircleStyle, /*Fill=*/ 6, /*
 | <img src="Images/mat_21_ribbon_symbol_array.jpg" width="180" alt="Ribbon_HollowRings" /> | `Ribbon_HollowRings` | 空心圆环符号阵列线 | `Ribbon` | `M_RVD_Ribbon_SymbolArray` | `条带, 圆环, 空心圆, 符号, 阵列, ring, symbol` |
 | <img src="Images/mat_21_ribbon_symbol_array.jpg" width="180" alt="Ribbon_HollowDiamonds" /> | `Ribbon_HollowDiamonds` | 空心菱形符号阵列线 | `Ribbon` | `M_RVD_Ribbon_SymbolArray` | `条带, 菱形, 方块, 符号, 阵列, diamond, square` |
 | <img src="Images/mat_22_ribbon_slim_arrow.jpg" width="180" alt="Ribbon_SlimArrows" /> | `Ribbon_SlimArrows` | 纤细战术小箭头阵列 | `Ribbon` | `M_RVD_Ribbon_SlimArrow` | `条带, 小箭头, 纤细, 箭头, 方向, slim, arrow` |
+| <img src="Images/mat_23_ribbon_hollow_outline.jpg" width="180" alt="Ribbon_HollowOutline" /> | `Ribbon_HollowOutline` | 空心双边轮廓线(燕尾) | `Ribbon` | `M_RVD_Ribbon_HollowOutline` | `条带, 空心, 双边, 轮廓, 描边, 燕尾, hollow, outline, swallowtail` |
+| <img src="Images/mat_24_ribbon_occluded_xray.jpg" width="180" alt="Ribbon_OccludedXRay" /> | `Ribbon_OccludedXRay` | 深度遮挡变色虚线(单Pass) | `Ribbon` | `M_RVD_Ribbon_OccludedXRay` | `条带, 遮挡, 穿墙, 透视, 变色, 虚线, 深度, occluded, xray, shaded` |
+| <img src="Images/mat_25_ribbon_transverse_ticks.jpg" width="180" alt="Ribbon_TransverseTicks" /> | `Ribbon_TransverseTicks` | 横向刻度短杠线(带端标) | `Ribbon` | `M_RVD_Ribbon_TransverseTicks` | `条带, 刻度, 短杠, 竖杠, 标尺, 端标, ticks, transverse, cap` |
+| <img src="Images/mat_25_ribbon_transverse_ticks.jpg" width="180" alt="Ribbon_CrossXTrail" /> | `Ribbon_CrossXTrail` | 战术×交叉符号阵列线 | `Ribbon` | `M_RVD_Ribbon_TransverseTicks` | `条带, 叉号, 交叉, 符号, 警示, 禁行, cross, x, trail` |
+| <img src="Images/mat_25_ribbon_transverse_ticks.jpg" width="180" alt="Ribbon_RailroadLadder" /> | `Ribbon_RailroadLadder` | 双轨铁道枕木测绘线 | `Ribbon` | `M_RVD_Ribbon_TransverseTicks` | `条带, 铁道, 枕木, 轨道, 双轨, 测绘, railroad, ladder, railway` |
+| <img src="Images/mat_26_ribbon_cyber_hex_stream.jpg" width="180" alt="Ribbon_CyberHexStream" /> | `Ribbon_CyberHexStream` | 赛博绯红蜂窝数据流带(复刻) | `Ribbon` | `M_RVD_Ribbon_CyberHexStream` | `条带, 赛博, 蜂窝, 六边形, 红光, 数据流, 碎裂, 激光, 彗星, cyber, hex, stream` |
+| <img src="Images/mat_27_ribbon_holo_data_stream.jpg" width="180" alt="Ribbon_HoloDataStream" /> | `Ribbon_HoloDataStream` | 轨道全息数据流光幕带(复刻) | `Ribbon` | `M_RVD_Ribbon_HoloDataStream` | `条带, 全息, 数据流, 轨道, 光幕, 卡片, UI, 流金, 立式, holo, data, orbital` |
+| <img src="Images/feature_advanced_paths.jpg" width="180" alt="Ribbon_RainbowGradient" /> | `Ribbon_RainbowGradient` | 多停点全彩渐变霓虹带 | `Ribbon` | `M_RVD_Ribbon_NeonGlow` | `条带, 彩虹, 渐变, 多色, 热力, 梯度, rainbow, gradient, spectrum` |
 | <img src="Images/mat_05_pipe_energy.jpg" width="180" alt="Pipe_EnergyPulse" /> | `Pipe_EnergyPulse` | 立体能量脉冲3D管道 | `Pipe` | `M_RVD_PipeEnergy` | `管道, 3D, 能量, 脉冲, pipe, tube` |
 | <img src="Images/mat_06_pipe_helix.jpg" width="180" alt="Pipe_DoubleHelix" /> | `Pipe_DoubleHelix` | 双螺旋DNA能量管道 | `Pipe` | `M_RVD_PipeEnergy_Helix` | `管道, 螺旋, DNA, 双螺旋, helix, spiral` |
 | <img src="Images/mat_07_zone_tech_grid.jpg" width="180" alt="Zone_TechGrid" /> | `Zone_TechGrid` | 洁净科技细网格区域 | `ZoneFill` | `M_RVD_PolygonZone` | `区域, 多边形, 网格, 底面, zone, grid` |

@@ -137,6 +137,11 @@ bool URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(
 		else if (MatStr.Contains(TEXT("DashDot"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::DashDotTactical; }
 		else if (MatStr.Contains(TEXT("SymbolArray"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::HollowSymbolTrail; }
 		else if (MatStr.Contains(TEXT("SlimArrow"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::SlimArrowTrail; }
+		else if (MatStr.Contains(TEXT("HollowOutline"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::HollowDoubleOutline; }
+		else if (MatStr.Contains(TEXT("OccludedXRay"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::ShadedOccludedXRay; }
+		else if (MatStr.Contains(TEXT("TransverseTicks"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::TransverseTicks; }
+		else if (MatStr.Contains(TEXT("CyberHexStream"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::CyberHexStream; }
+		else if (MatStr.Contains(TEXT("HoloDataStream"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::HoloDataStream; }
 		else { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::FlowStandard; }
 		if (bApplyRecommendedParams)
 		{
@@ -147,6 +152,25 @@ bool URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(
 			TargetActor->RibbonStyle.AnimSpeed = Preset.RecommendedAnimSpeed;
 			TargetActor->RibbonStyle.PatternMode = Preset.RecommendedRibbonPattern;
 			TargetActor->RibbonStyle.EndFadeRatio = Preset.PresetKey.ToString().Contains(TEXT("StartEndFade")) ? 0.22f : 0.0f;
+			TargetActor->RibbonStyle.ColorGradientStops.Reset();
+			if (Preset.PresetKey == FName(TEXT("Ribbon_RainbowGradient")))
+			{
+				TargetActor->RibbonStyle.ColorGradientStops = {
+					FLinearColor(1.0f, 0.18f, 0.62f, 1.0f),
+					FLinearColor(1.0f, 0.54f, 0.14f, 1.0f),
+					FLinearColor(0.96f, 0.90f, 0.20f, 1.0f),
+					FLinearColor(0.14f, 0.92f, 0.64f, 1.0f),
+					FLinearColor(0.20f, 0.72f, 1.0f, 1.0f)
+				};
+			}
+			if (TargetActor->RibbonStyle.MaterialStyle == ERVDRibbonMaterialStyle::HollowDoubleOutline)
+			{
+				TargetActor->RibbonStyle.bSwallowtailArrowBase = true;
+			}
+			else if (TargetActor->RibbonStyle.MaterialStyle == ERVDRibbonMaterialStyle::ShadedOccludedXRay)
+			{
+				TargetActor->RibbonStyle.OccludedColor = FLinearColor(0.14f, 0.96f, 0.42f, 0.90f);
+			}
 		}
 		break;
 	}

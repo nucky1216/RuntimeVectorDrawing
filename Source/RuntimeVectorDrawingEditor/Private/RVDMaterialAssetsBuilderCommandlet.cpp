@@ -13,6 +13,7 @@
 #include "Materials/MaterialExpressionCustom.h"
 #include "Materials/MaterialExpressionFresnel.h"
 #include "Materials/MaterialExpressionMultiply.h"
+#include "Materials/MaterialExpressionPixelDepth.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionTime.h"
@@ -1126,7 +1127,8 @@ namespace RVDMatBuilderInternal
 		const float DefaultPatternMode = 0.0f,
 		const float DefaultDashRatio = 0.52f,
 		const float DefaultEndFadeRatio = 0.0f,
-		const float DefaultNodeRadiusCm = 36.0f)
+		const float DefaultNodeRadiusCm = 36.0f,
+		const bool bBindCapMarks = false)
 	{
 		UPackage* Pkg = nullptr;
 		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
@@ -1148,6 +1150,9 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionScalarParameter* DashRatioParam = AddScalarParam(Mat, TEXT("DashRatio"), DefaultDashRatio, -700, 410);
 		UMaterialExpressionScalarParameter* EndFadeRatioParam = AddScalarParam(Mat, TEXT("EndFadeRatio"), DefaultEndFadeRatio, -700, 500);
 		UMaterialExpressionScalarParameter* NodeRadiusParam = AddScalarParam(Mat, TEXT("NodeRadiusCm"), DefaultNodeRadiusCm, -700, 590);
+		UMaterialExpressionScalarParameter* CapMarksParam = bBindCapMarks
+			? AddScalarParam(Mat, TEXT("CapMarks"), 0.0f, -700, 680)
+			: nullptr;
 
 		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
 		CustomNode->Description = CustomDesc;
@@ -1162,6 +1167,10 @@ namespace RVDMatBuilderInternal
 		AddCustomInput(CustomNode, TEXT("DashRatio"), DashRatioParam);
 		AddCustomInput(CustomNode, TEXT("EndFadeRatio"), EndFadeRatioParam);
 		AddCustomInput(CustomNode, TEXT("NodeRadiusCm"), NodeRadiusParam);
+		if (CapMarksParam)
+		{
+			AddCustomInput(CustomNode, TEXT("CapMarks"), CapMarksParam);
+		}
 		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
 		AddCustomInput(CustomNode, TEXT("TintColor"), TintColorParam);
 		CustomNode->Code = HlslCode;
@@ -1424,6 +1433,463 @@ namespace RVDMatBuilderInternal
 			"return float4(outRGB, saturate(finalMask * endFade));\n"
 		);
 		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_SlimArrowTrail"), Code, 1.24f, 0.95f, 0.62f, 1.0f, 0.0f, 0.55f, 0.0f, 36.0f);
+	}
+
+	/**
+	 * 13.8) Simple Path Tracer 条带 10 — 空心双边轮廓线（M_RVD_Ribbon_HollowOutline）：
+	 * 复刻空心双轨线体：左右精准高亮边轨 + 极清透中空玻璃内腔 + 起止端封口横条 + 可选中心虚线流光（PatternMode >= 1）。
+	 * 完美继承顶点多停点彩虹/语义渐变色，适配燕尾端箭头与任意拐角无折叠重构。
+	 */
+	static bool BuildRibbonHollowOutlineMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float v = saturate(UV.y);\n"
+			"float dEdge = abs(v - 0.5);\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float fwV = max(fwidth(v), 0.004);\n"
+			"float fwU = max(fwidth(UV.x), 0.004);\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.45, fwV);\n"
+			"float railDist = abs(dEdge - 0.435);\n"
+			"float railCore = 1.0 - smoothstep(0.052, 0.052 + fwV * 1.4, railDist);\n"
+			"float railGlow = exp(-railDist * 13.0) * 0.52;\n"
+			"float innerMask = 1.0 - smoothstep(0.38, 0.44, dEdge);\n"
+			"float totalTiles = (prog > 0.002) ? (UV.x / prog) : max(UV.x, 1.0);\n"
+			"float uFromStart = UV.x;\n"
+			"float uFromEnd = max(0.0, (1.0 - prog) * totalTiles);\n"
+			"float endCapStart = (1.0 - smoothstep(0.028, 0.028 + fwU * 1.5, uFromStart)) * (1.0 - smoothstep(0.46, 0.50, dEdge));\n"
+			"float endCapEnd = (1.0 - smoothstep(0.028, 0.028 + fwU * 1.5, uFromEnd)) * (1.0 - smoothstep(0.46, 0.50, dEdge));\n"
+			"float endCap = max(endCapStart, endCapEnd);\n"
+			"float uScaled = UV.x * max(ScaleUV, 0.1);\n"
+			"float pulseWave = 0.85 + 0.32 * pow(0.5 + 0.5 * sin(uScaled * 4.2 - Time * AnimSpeed * 4.5), 3.0);\n"
+			"float centerDash = 0.0;\n"
+			"if (PatternMode >= 0.5)\n"
+			"{\n"
+			"    float uDash = frac(uScaled * 1.4 - Time * AnimSpeed * 0.7);\n"
+			"    float dc = clamp(DashRatio, 0.15, 0.85);\n"
+			"    float seg = smoothstep(0.0, 0.06, uDash) * (1.0 - smoothstep(dc - 0.06, dc, uDash));\n"
+			"    float cLine = 1.0 - smoothstep(0.045, 0.045 + fwV * 1.5, dEdge);\n"
+			"    centerDash = seg * cLine * 0.82;\n"
+			"}\n"
+			"float hollowFill = innerMask * 0.13;\n"
+			"float outlineFinal = saturate(max(railCore, endCap) + railGlow + centerDash);\n"
+			"float farBand = (1.0 - smoothstep(0.32, 0.48, dEdge)) * 0.55;\n"
+			"float alpha = saturate(lerp(farBand, saturate(outlineFinal + hollowFill), detailW) * endFade);\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotCore = lerp(baseCol, float3(1.0, 0.99, 0.97), 0.78);\n"
+			"float3 outRGB = lerp(baseCol, hotCore, saturate(max(railCore, endCap) * 0.74 + centerDash * 0.35)) * (0.90 + max(railCore, endCap) * 0.58) * pulseWave;\n"
+			"return float4(outRGB, alpha);\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_HollowOutline"), Code, 1.28f, 0.95f, 0.55f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f, true);
+	}
+
+	/**
+	 * 13.9) Simple Path Tracer 条带 11 — 单 Pass 深度遮挡自动变色/变虚线（M_RVD_Ribbon_OccludedXRay）：
+	 * 开启 bDisableDepthTest + 实时对比 SceneDepth 与 PixelDepth：
+	 * - 前景无遮挡部分：呈现高能白芯实线带（BaseColor * TintColor）；
+	 * - 被建筑/柱体/地形遮挡部分：在单次 DrawCall 内自动切换为高辨识度流动圆头虚线（OccludedColor），绝不额外多画第二层几何！
+	 */
+	static bool BuildRibbonOccludedXRayMaterial(const FString& AssetName)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+		Mat->bDisableDepthTest = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord0 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -980, -100);
+		TexCoord0->CoordinateIndex = 0;
+		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -980, -10);
+		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -980, 80);
+		// UE 5.3 中 UMaterialExpressionSceneDepth 未标 ENGINE_API/MinimalAPI，通过 UClass 反射安全创建原生节点避免 LNK2019
+		UClass* SceneDepthClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionSceneDepth"));
+		UMaterialExpression* SceneDepthNode = SceneDepthClass ? NewObject<UMaterialExpression>(Mat, SceneDepthClass) : nullptr;
+		if (!SceneDepthNode)
+		{
+			UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 无法通过反射创建 MaterialExpressionSceneDepth 节点！"));
+			return false;
+		}
+		SceneDepthNode->MaterialExpressionEditorX = -980;
+		SceneDepthNode->MaterialExpressionEditorY = 180;
+		Mat->GetExpressionCollection().AddExpression(SceneDepthNode);
+		UMaterialExpressionPixelDepth* PixelDepthNode = AddExpr<UMaterialExpressionPixelDepth>(Mat, -980, 270);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -340);
+
+		UMaterialExpressionVectorParameter* TintColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -200);
+		UMaterialExpressionVectorParameter* OccludedColorParam = AddVectorParam(Mat, TEXT("OccludedColor"), FLinearColor(0.14f, 0.96f, 0.42f, 1.0f), -700, -80);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.28f, -700, 40);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.95f, -700, 130);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 0.65f, -700, 220);
+		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 310);
+		UMaterialExpressionScalarParameter* PatternModeParam = AddScalarParam(Mat, TEXT("PatternMode"), 0.0f, -700, 400);
+		UMaterialExpressionScalarParameter* DashRatioParam = AddScalarParam(Mat, TEXT("DashRatio"), 0.50f, -700, 490);
+		UMaterialExpressionScalarParameter* EndFadeRatioParam = AddScalarParam(Mat, TEXT("EndFadeRatio"), 0.0f, -700, 580);
+		UMaterialExpressionScalarParameter* NodeRadiusParam = AddScalarParam(Mat, TEXT("NodeRadiusCm"), 36.0f, -700, 670);
+		UMaterialExpressionScalarParameter* CapMarksParam = AddScalarParam(Mat, TEXT("CapMarks"), 0.0f, -700, 760);
+
+		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -360, 140);
+		CustomNode->Description = TEXT("RVD_Ribbon_OccludedXRayDepthSwitch");
+		CustomNode->OutputType = CMOT_Float4;
+		CustomNode->Inputs.Empty();
+		AddCustomInput(CustomNode, TEXT("UV"), TexCoord0);
+		AddCustomInput(CustomNode, TEXT("UV1"), TexCoord1);
+		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
+		AddCustomInput(CustomNode, TEXT("SceneD"), SceneDepthNode);
+		AddCustomInput(CustomNode, TEXT("PixelD"), PixelDepthNode);
+		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
+		AddCustomInput(CustomNode, TEXT("ScaleUV"), ScaleUVParam);
+		AddCustomInput(CustomNode, TEXT("PatternMode"), PatternModeParam);
+		AddCustomInput(CustomNode, TEXT("DashRatio"), DashRatioParam);
+		AddCustomInput(CustomNode, TEXT("EndFadeRatio"), EndFadeRatioParam);
+		AddCustomInput(CustomNode, TEXT("NodeRadiusCm"), NodeRadiusParam);
+		AddCustomInput(CustomNode, TEXT("CapMarks"), CapMarksParam);
+		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
+		AddCustomInput(CustomNode, TEXT("TintColor"), TintColorParam);
+		AddCustomInput(CustomNode, TEXT("OccludedColor"), OccludedColorParam);
+		CustomNode->Code = TEXT(
+			"float v = saturate(UV.y);\n"
+			"float centerDist = abs(v - 0.5) * 2.0;\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float depthDiff = PixelD - SceneD;\n"
+			"float isOccluded = smoothstep(8.0, 26.0, depthDiff);\n"
+			"float uScaled = UV.x * max(ScaleUV, 0.1);\n"
+			"float fwU = max(fwidth(uScaled), 0.004);\n"
+			"float fwV = max(fwidth(v), 0.004);\n"
+			"float detailW = 1.0 - smoothstep(0.18, 0.55, fwU);\n"
+			"float visCore = 1.0 - smoothstep(0.24, 0.56, centerDist);\n"
+			"float visEdge = (1.0 - smoothstep(0.05, 0.14, abs(centerDist - 0.72))) * 0.55;\n"
+			"float visHalo = exp(-centerDist * 2.4) * (1.0 - smoothstep(0.75, 1.0, centerDist)) * 0.58;\n"
+			"float visPulse = 0.90 + 0.24 * sin(uScaled * 4.5 - Time * AnimSpeed * 4.2);\n"
+			"float visAlpha = saturate(visCore * 0.96 + visEdge + visHalo);\n"
+			"float3 visBase = max(BaseColor.rgb * TintColor.rgb, float3(0.04, 0.04, 0.04));\n"
+			"float3 visHot = lerp(visBase, float3(1.0, 0.98, 0.94), 0.76);\n"
+			"float3 visRGB = lerp(visBase, visHot, saturate(visCore * 0.68 + visEdge * 0.35)) * (0.95 + visCore * 0.45) * visPulse;\n"
+			"float uDash = frac(uScaled * 2.2 - Time * AnimSpeed * 0.95);\n"
+			"float dc = clamp(DashRatio, 0.22, 0.78);\n"
+			"float dashAA = max(0.035, fwU * 2.2);\n"
+			"float dashSeg = smoothstep(0.0, dashAA, uDash) * (1.0 - smoothstep(dc - dashAA, dc, uDash));\n"
+			"float occBand = 1.0 - smoothstep(0.32, 0.58 + fwV, centerDist);\n"
+			"float occMask = lerp(occBand * 0.52, dashSeg * occBand, detailW);\n"
+			"float occGlow = exp(-centerDist * 2.6) * (1.0 - smoothstep(0.72, 1.0, centerDist)) * lerp(0.28, dashSeg * 0.42, detailW);\n"
+			"float occAlpha = saturate((occMask * 0.90 + occGlow) * 0.88);\n"
+			"float3 occBase = max(OccludedColor.rgb, float3(0.04, 0.04, 0.04));\n"
+			"float3 occHot = lerp(occBase, float3(0.95, 1.0, 0.98), 0.68);\n"
+			"float3 occRGB = lerp(occBase, occHot, saturate(occMask * 0.65)) * 1.15;\n"
+			"float3 outRGB = lerp(visRGB, occRGB, isOccluded);\n"
+			"float outAlpha = lerp(visAlpha, occAlpha, isOccluded) * endFade;\n"
+			"return float4(outRGB, saturate(outAlpha));\n"
+		);
+
+		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 40);
+		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
+		RGBMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
+		AlphaMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -40);
+		RawEmissive->A.Connect(0, RGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 280, -40);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, AdaptedEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
+
+	/**
+	 * 13.10) Simple Path Tracer 条带 12 — 横向刻度/叉号/十字/双轨铁道枕木 + 纯着色器起止端标（M_RVD_Ribbon_TransverseTicks）：
+	 * - PatternMode=0: 横向短竖杠刻度阵列 | | | |
+	 * - PatternMode=1: 45° 旋转交叉 × × × 符号阵列
+	 * - PatternMode=2: 十字准星 + + + 符号阵列
+	 * - PatternMode=3: 双轨铁道枕木 |=|=|=
+	 * - 同时解析 CapMarks = StartCap + EndCap * 8（1=TBar, 2=OpenRing, 3=CrossX, 4=SolidDot），零额外网格绘制精致起止端标！
+	 */
+	static bool BuildRibbonTransverseTicksMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float v = saturate(UV.y);\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float uScaled = UV.x * 3.0 * max(ScaleUV, 0.1) - Time * AnimSpeed * 1.15;\n"
+			"float fwU = max(fwidth(uScaled), 0.004);\n"
+			"float fwV = max(fwidth(v), 0.004);\n"
+			"float detailW = 1.0 - smoothstep(0.18, 0.56, fwU);\n"
+			"float aa = max(0.035, max(fwU, fwV) * 1.4);\n"
+			"float2 p = float2((frac(uScaled) - 0.5) * 2.0, (v - 0.5) * 2.0);\n"
+			"int mode = int(floor(PatternMode + 0.5));\n"
+			"float d = 1.0;\n"
+			"if (mode == 0)\n"
+			"{\n"
+			"    // 横向刻度短杠 | | | |\n"
+			"    float2 q = abs(p) - float2(0.14, 0.66);\n"
+			"    d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - 0.06;\n"
+			"}\n"
+			"else if (mode == 1)\n"
+			"{\n"
+			"    // 45° 旋转 × 交叉符号阵列\n"
+			"    float2 rp = float2(p.x + p.y, p.x - p.y) * 0.7071068;\n"
+			"    float2 q1 = abs(rp) - float2(0.56, 0.11);\n"
+			"    float2 q2 = abs(rp) - float2(0.11, 0.56);\n"
+			"    float d1 = length(max(q1, 0.0)) + min(max(q1.x, q1.y), 0.0) - 0.04;\n"
+			"    float d2 = length(max(q2, 0.0)) + min(max(q2.x, q2.y), 0.0) - 0.04;\n"
+			"    d = min(d1, d2);\n"
+			"}\n"
+			"else if (mode == 2)\n"
+			"{\n"
+			"    // 十字准星 + + + 阵列\n"
+			"    float2 q1 = abs(p) - float2(0.52, 0.11);\n"
+			"    float2 q2 = abs(p) - float2(0.11, 0.52);\n"
+			"    float d1 = length(max(q1, 0.0)) + min(max(q1.x, q1.y), 0.0) - 0.04;\n"
+			"    float d2 = length(max(q2, 0.0)) + min(max(q2.x, q2.y), 0.0) - 0.04;\n"
+			"    d = min(d1, d2);\n"
+			"}\n"
+			"else\n"
+			"{\n"
+			"    // 双轨铁道枕木 |=|=|=\n"
+			"    float dRails = abs(abs(p.y) - 0.68) - 0.09;\n"
+			"    float2 qRung = abs(p) - float2(0.15, 0.68);\n"
+			"    float dRung = length(max(qRung, 0.0)) + min(max(qRung.x, qRung.y), 0.0) - 0.04;\n"
+			"    d = min(dRails, dRung);\n"
+			"}\n"
+			"float bodyMask = 1.0 - smoothstep(-aa, aa, d);\n"
+			"float bodyHalo = exp(-max(d, 0.0) * 5.2) * 0.38 * (1.0 - smoothstep(0.84, 1.0, abs(p.y)));\n"
+			"float capMask = 0.0;\n"
+			"float capSuppress = 0.0;\n"
+			"int startCap = int(floor(fmod(max(CapMarks, 0.0) + 0.25, 8.0)));\n"
+			"int endCap = int(floor(max(CapMarks, 0.0) / 8.0 + 0.25));\n"
+			"float totalTiles = (prog > 0.002) ? (UV.x / prog) : max(UV.x, 1.0);\n"
+			"float uFromStart = UV.x;\n"
+			"float uFromEnd = max(0.0, (1.0 - prog) * totalTiles);\n"
+			"if (startCap > 0 && uFromStart < 0.52)\n"
+			"{\n"
+			"    float2 cp = float2(uFromStart * 4.8 - 0.95, p.y);\n"
+			"    float cd = 1.0;\n"
+			"    if (startCap == 1) { float2 b = abs(cp - float2(-0.55, 0.0)) - float2(0.14, 0.78); cd = length(max(b, 0.0)) + min(max(b.x, b.y), 0.0) - 0.04; }\n"
+			"    else if (startCap == 2) { cd = abs(length(cp) - 0.56) - 0.13; }\n"
+			"    else if (startCap == 3) { float2 rp = float2(cp.x + cp.y, cp.x - cp.y) * 0.7071068; float2 b1 = abs(rp) - float2(0.62, 0.13); float2 b2 = abs(rp) - float2(0.13, 0.62); cd = min(length(max(b1, 0.0)) + min(max(b1.x, b1.y), 0.0), length(max(b2, 0.0)) + min(max(b2.x, b2.y), 0.0)) - 0.04; }\n"
+			"    else { cd = length(cp) - 0.60; }\n"
+			"    capMask = max(capMask, 1.0 - smoothstep(-aa, aa, cd));\n"
+			"    capSuppress = max(capSuppress, 1.0 - smoothstep(0.38, 0.50, uFromStart));\n"
+			"}\n"
+			"if (endCap > 0 && uFromEnd < 0.52)\n"
+			"{\n"
+			"    float2 cp = float2(0.95 - uFromEnd * 4.8, p.y);\n"
+			"    float cd = 1.0;\n"
+			"    if (endCap == 1) { float2 b = abs(cp - float2(0.55, 0.0)) - float2(0.14, 0.78); cd = length(max(b, 0.0)) + min(max(b.x, b.y), 0.0) - 0.04; }\n"
+			"    else if (endCap == 2) { cd = abs(length(cp) - 0.56) - 0.13; }\n"
+			"    else if (endCap == 3) { float2 rp = float2(cp.x + cp.y, cp.x - cp.y) * 0.7071068; float2 b1 = abs(rp) - float2(0.62, 0.13); float2 b2 = abs(rp) - float2(0.13, 0.62); cd = min(length(max(b1, 0.0)) + min(max(b1.x, b1.y), 0.0), length(max(b2, 0.0)) + min(max(b2.x, b2.y), 0.0)) - 0.04; }\n"
+			"    else { cd = length(cp) - 0.60; }\n"
+			"    capMask = max(capMask, 1.0 - smoothstep(-aa, aa, cd));\n"
+			"    capSuppress = max(capSuppress, 1.0 - smoothstep(0.38, 0.50, uFromEnd));\n"
+			"}\n"
+			"float farBand = (1.0 - smoothstep(0.28, 0.72, abs(p.y))) * 0.52;\n"
+			"float finalBody = lerp(farBand, saturate(bodyMask + bodyHalo), detailW) * (1.0 - capSuppress);\n"
+			"float finalMask = saturate(max(finalBody, capMask));\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotCore = lerp(baseCol, float3(1.0, 0.99, 0.96), 0.80);\n"
+			"float3 outRGB = lerp(baseCol, hotCore, saturate(max(bodyMask * detailW, capMask) * 0.72 + 0.12)) * (0.94 + max(bodyMask * detailW, capMask) * 0.65);\n"
+			"return float4(outRGB, saturate(finalMask * endFade));\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_TransverseTicks"), Code, 1.26f, 0.95f, 0.48f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f, true);
+	}
+
+	/**
+	 * 13.11) 概念图 1 复刻 — 赛博绯红蜂窝裂变数据流带（M_RVD_Ribbon_CyberHexStream）：
+	 * 1:1 还原概念图视觉要素（零外部贴图纯解析 HLSL）：
+	 * - 宽度方向 ~4.5 层精锐双框六边形蜂窝晶格；
+	 * - 边缘按每颗六边形独立哈希产生不规则碎裂/脱落空心浮片（绝不生硬直切）；
+	 * - 蜂窝内部填充高频闪烁微 LED 点阵与行进过曝炽白爆闪核心；
+	 * - 两侧外沿叠加高速飞驰的绯红-纯白锐利激光彗星流丝。
+	 */
+	static bool BuildRibbonCyberHexStreamMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float v = saturate(UV.y);\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float scale = max(ScaleUV, 0.15);\n"
+			"float uBase = UV.x * 4.85 * scale;\n"
+			"float uFlow = uBase - Time * AnimSpeed * 1.10;\n"
+			"float2 hexUV = float2(uFlow, (v - 0.5) * 4.85);\n"
+			"float2 r = float2(1.0, 1.7320508);\n"
+			"float2 h = r * 0.5;\n"
+			"float2 a = (hexUV - r * floor(hexUV / r)) - h;\n"
+			"float2 b = ((hexUV - h) - r * floor((hexUV - h) / r)) - h;\n"
+			"float2 gv = (dot(a, a) < dot(b, b)) ? a : b;\n"
+			"float2 cellCenter = hexUV - gv;\n"
+			"float2 cellID = floor(cellCenter * 2.0 + 0.5);\n"
+			"float cellHash1 = frac(sin(dot(cellID, float2(127.1, 311.7))) * 43758.5453);\n"
+			"float cellHash2 = frac(sin(dot(cellID, float2(269.5, 183.3))) * 28461.7123);\n"
+			"float cellHash3 = frac(sin(dot(cellID, float2(419.2, 371.9))) * 19384.2317);\n"
+			"float cellAbsV = abs(cellCenter.y / 4.85);\n"
+			"float edgeDropThresh = smoothstep(0.14, 0.44, cellAbsV);\n"
+			"float cellKeep = step(edgeDropThresh * 0.94, cellHash1) * (1.0 - step(0.45, cellAbsV));\n"
+			"float cellOuterGhost = step(edgeDropThresh * 0.62, cellHash1) * (1.0 - cellKeep) * (1.0 - step(0.475, cellAbsV));\n"
+			"float2 gvAbs = abs(gv);\n"
+			"float hexDist = max(dot(gvAbs, float2(0.5, 0.8660254)), gvAbs.x);\n"
+			"float shrink = lerp(0.035, 0.125, cellOuterGhost * 0.75 + edgeDropThresh * 0.25);\n"
+			"float edgeDist = (0.48 - shrink) - hexDist;\n"
+			"float fw = max(max(fwidth(hexUV.x), fwidth(hexUV.y)), 0.008);\n"
+			"float detailW = 1.0 - smoothstep(0.08, 0.34, fw);\n"
+			"float insideHex = smoothstep(-fw, fw, edgeDist);\n"
+			"float outerRim = (1.0 - smoothstep(0.0, 0.036 + fw * 1.4, abs(edgeDist - 0.018))) * insideHex;\n"
+			"float innerBevel = (1.0 - smoothstep(0.0, 0.026 + fw * 1.4, abs(edgeDist - 0.095))) * insideHex * 0.48;\n"
+			"float pulseWave = pow(0.5 + 0.5 * sin(cellCenter.x * 0.48 - Time * max(AnimSpeed, 0.15) * 3.1 + cellHash2 * 6.283), 3.0);\n"
+			"float hotCell = step(0.85, frac(cellHash3 + pulseWave * 0.32)) * pulseWave * cellKeep;\n"
+			"float2 dotLocal = frac(gv * 13.0) - 0.5;\n"
+			"float2 dotID = floor(gv * 13.0) + cellID * 17.0;\n"
+			"float dotHash = frac(sin(dot(dotID, float2(91.7, 213.4))) * 41293.17);\n"
+			"float dotBlink = 0.30 + 0.70 * (0.5 + 0.5 * sin(Time * (2.5 + dotHash * 5.0) + dotHash * 19.0));\n"
+			"float dotShape = (1.0 - smoothstep(0.14, 0.30, length(dotLocal))) * smoothstep(0.05, 0.12, edgeDist) * detailW;\n"
+			"float microLEDs = dotShape * step(0.32, dotHash) * dotBlink * (0.65 + pulseWave * 1.05);\n"
+			"float hexBody = cellKeep * (outerRim * 1.25 + innerBevel + microLEDs * 1.05 + insideHex * (0.10 + pulseWave * 0.24 + hotCell * 0.68));\n"
+			"float ghostBody = cellOuterGhost * (outerRim * 0.62 + insideHex * 0.05);\n"
+			"float cometBand = 0.0;\n"
+			"float cometHot = 0.0;\n"
+			"float railDist1 = abs(abs(v - 0.5) - 0.415);\n"
+			"float railDist2 = abs(abs(v - 0.5) - 0.455);\n"
+			"float sideSign = (v >= 0.5) ? 1.0 : -1.0;\n"
+			"float cPhase1 = frac(UV.x * 0.38 * scale - Time * max(AnimSpeed, 0.2) * 0.92 + sideSign * 0.37);\n"
+			"float cStreak1 = pow(saturate(cPhase1), 7.5) * (1.0 - smoothstep(0.955, 1.0, cPhase1));\n"
+			"float cPhase2 = frac(UV.x * 0.52 * scale - Time * max(AnimSpeed, 0.2) * 1.28 - sideSign * 0.19);\n"
+			"float cStreak2 = pow(saturate(cPhase2), 9.5) * (1.0 - smoothstep(0.96, 1.0, cPhase2));\n"
+			"float fineGuide = (1.0 - smoothstep(0.004, 0.016, railDist2)) * 0.30;\n"
+			"float laser1 = (1.0 - smoothstep(0.006, 0.026, railDist1)) * cStreak1 * 1.85;\n"
+			"float laser2 = (1.0 - smoothstep(0.005, 0.022, railDist2)) * cStreak2 * 1.55;\n"
+			"float laserHalo = exp(-railDist1 * 48.0) * cStreak1 * 0.72 + exp(-railDist2 * 52.0) * cStreak2 * 0.55;\n"
+			"cometBand = saturate(fineGuide + laser1 + laser2 + laserHalo);\n"
+			"cometHot = saturate(laser1 * 0.9 + laser2 * 0.85);\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.05, 0.01, 0.02));\n"
+			"float3 deepCore = baseCol * float3(0.65, 0.18, 0.22);\n"
+			"float3 hotWhite = lerp(baseCol, float3(1.0, 0.95, 0.94), 0.88);\n"
+			"float farBand = (1.0 - smoothstep(0.28, 0.48, abs(v - 0.5))) * 0.65;\n"
+			"float alpha = saturate(lerp(farBand, saturate(hexBody * 0.88 + ghostBody + cometBand), detailW) * endFade);\n"
+			"float whiteMix = saturate(outerRim * (0.42 + pulseWave * 0.38) * cellKeep + hotCell * 0.82 + microLEDs * 0.48 * cellKeep + cometHot * 0.92);\n"
+			"float3 hexRGB = lerp(deepCore, baseCol * 1.35, saturate(pulseWave * 0.7 + insideHex * 0.4));\n"
+			"float3 outRGB = lerp(hexRGB, hotWhite, whiteMix) * (0.92 + outerRim * 0.65 * cellKeep + hotCell * 1.25 + cometHot * 1.45);\n"
+			"return float4(outRGB, alpha);\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_CyberHexStream"), Code, 1.45f, 0.96f, 0.75f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f);
+	}
+
+	/**
+	 * 13.12) 概念图 2 复刻 — 轨道全息数据流光幕带（M_RVD_Ribbon_HoloDataStream）：
+	 * 1:1 还原概念图视觉要素（绝配 VerticalUpright 立式环形/弧形数据带，亦完美支持水平地面带）：
+	 * - 3 层视差错落半透暗玻璃 HUD 数据模块卡（精细银白框 + 鲜艳红橙色警示条 + 动态微缩波形柱 + 多行微遥测数据线）；
+	 * - 3 股高速环绕的炽热熔金 & 冰银流光轨（带耀眼彗星光爆头与长拉丝尾焰）；
+	 * - 飘浮暖金/白金散景星尘微光点（Bokeh Sparkles）。
+	 */
+	static bool BuildRibbonHoloDataStreamMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float v = saturate(UV.y);\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float scale = max(ScaleUV, 0.15);\n"
+			"float fwU = max(fwidth(UV.x * scale), 0.004);\n"
+			"float fwV = max(fwidth(v), 0.004);\n"
+			"float detailW = 1.0 - smoothstep(0.16, 0.52, fwU);\n"
+			"float3 baseTint = max(BaseColor.rgb * TintColor.rgb, float3(0.08, 0.08, 0.08));\n"
+			"// 1) 3 层视差错落全息 HUD 数据模块卡片\n"
+			"float rowF = v * 3.0;\n"
+			"float rowIdx = floor(clamp(rowF, 0.0, 2.999));\n"
+			"float rowV = frac(rowF);\n"
+			"float rowSpeed = (rowIdx == 1.0) ? 0.42 : ((rowIdx == 0.0) ? 0.28 : 0.35);\n"
+			"float rowScaleU = (rowIdx == 1.0) ? 1.15 : ((rowIdx == 0.0) ? 0.92 : 1.32);\n"
+			"float uCard = UV.x * 1.45 * scale * rowScaleU - Time * AnimSpeed * rowSpeed + rowIdx * 2.71;\n"
+			"float cardID = floor(uCard);\n"
+			"float cardU = frac(uCard);\n"
+			"float cHash1 = frac(sin(dot(float2(cardID, rowIdx + 1.0), float2(127.1, 311.7))) * 43758.5453);\n"
+			"float cHash2 = frac(sin(dot(float2(cardID, rowIdx + 5.0), float2(269.5, 183.3))) * 28461.7123);\n"
+			"float cHash3 = frac(sin(dot(float2(cardID, rowIdx + 9.0), float2(419.2, 371.9))) * 19384.2317);\n"
+			"float cardVisible = step(0.20, cHash1);\n"
+			"float padU = 0.045;\n"
+			"float padV = 0.095;\n"
+			"float inCard = step(padU, cardU) * step(cardU, 1.0 - padU) * step(padV, rowV) * step(rowV, 1.0 - padV) * cardVisible;\n"
+			"float lu = saturate((cardU - padU) / (1.0 - 2.0 * padU));\n"
+			"float lv = saturate((rowV - padV) / (1.0 - 2.0 * padV));\n"
+			"float edgeU = min(lu, 1.0 - lu);\n"
+			"float edgeV = min(lv, 1.0 - lv);\n"
+			"float bThU = max(0.018, fwU * 1.6);\n"
+			"float bThV = max(0.042, fwV * 3.8);\n"
+			"float cardBorder = inCard * max(1.0 - smoothstep(0.0, bThU, edgeU), 1.0 - smoothstep(0.0, bThV, edgeV));\n"
+			"// 卡片顶部/中下红橙色警示进度条（概念图核心视觉点睛）\n"
+			"float hasAlert = step(0.38, cHash2);\n"
+			"float barY = (cHash3 > 0.5) ? 0.80 : 0.20;\n"
+			"float barLen = 0.28 + 0.56 * frac(cHash2 * 3.7 + 0.12 * sin(Time * 1.4 + cardID));\n"
+			"float alertBar = inCard * hasAlert * step(0.06, lu) * step(lu, 0.06 + barLen) * (1.0 - smoothstep(0.055, 0.09, abs(lv - barY)));\n"
+			"// 左侧微缩数据视窗与动态柱状波\n"
+			"float inThumb = inCard * step(0.06, lu) * step(lu, 0.34) * step(0.30, lv) * step(lv, 0.72);\n"
+			"float colIdx = floor(lu * 24.0);\n"
+			"float colH = 0.25 + 0.65 * frac(sin(dot(float2(colIdx + cardID * 7.0, rowIdx), float2(73.1, 197.3))) * 9137.4 + Time * 0.45);\n"
+			"float waveBars = inThumb * step(frac(lu * 24.0), 0.70) * step((lv - 0.30) / 0.42, colH);\n"
+			"// 右侧多行微缩遥测文本横线\n"
+			"float inTextZone = inCard * step(0.40, lu) * step(lu, 0.92) * step(0.28, lv) * step(lv, 0.74);\n"
+			"float lineRow = floor((lv - 0.28) * 12.0);\n"
+			"float lineFrac = frac((lv - 0.28) * 12.0);\n"
+			"float lineHash = frac(sin(dot(float2(lineRow + cardID * 5.0, rowIdx), float2(121.3, 277.9))) * 15823.7);\n"
+			"float textLines = inTextZone * step(0.28, lineFrac) * step(lineFrac, 0.68) * step(lu, 0.46 + lineHash * 0.45);\n"
+			"float cardGlass = inCard * 0.24;\n"
+			"// 2) 3 股炽热熔金 & 冰银高速流光轨 + 彗星光爆\n"
+			"float waveOff = 0.025 * sin(UV.x * 2.4 * scale - Time * 0.8);\n"
+			"float dRail1 = abs(v - (0.31 + waveOff));\n"
+			"float dRail2 = abs(v - (0.62 - waveOff * 0.8));\n"
+			"float dRail3 = abs(v - (0.86 + waveOff * 0.5));\n"
+			"float r1Core = (1.0 - smoothstep(0.004, 0.018, dRail1)) + exp(-dRail1 * 28.0) * 0.55;\n"
+			"float r2Core = (1.0 - smoothstep(0.003, 0.015, dRail2)) + exp(-dRail2 * 34.0) * 0.48;\n"
+			"float r3Core = (1.0 - smoothstep(0.003, 0.014, dRail3)) + exp(-dRail3 * 38.0) * 0.40;\n"
+			"float cHead1 = frac(UV.x * 0.28 * scale - Time * max(AnimSpeed, 0.25) * 0.82);\n"
+			"float cTrail1 = pow(cHead1, 6.5) * (1.0 - smoothstep(0.96, 1.0, cHead1));\n"
+			"float cHead2 = frac(UV.x * 0.36 * scale - Time * max(AnimSpeed, 0.25) * 1.08 + 0.42);\n"
+			"float cTrail2 = pow(cHead2, 7.5) * (1.0 - smoothstep(0.965, 1.0, cHead2));\n"
+			"float cHead3 = frac(UV.x * 0.44 * scale - Time * max(AnimSpeed, 0.25) * 1.32 + 0.77);\n"
+			"float cTrail3 = pow(cHead3, 8.5) * (1.0 - smoothstep(0.97, 1.0, cHead3));\n"
+			"float flare1 = exp(-dRail1 * 18.0) * pow(cHead1, 18.0) * (1.0 - smoothstep(0.965, 1.0, cHead1)) * 2.4;\n"
+			"float flare2 = exp(-dRail2 * 22.0) * pow(cHead2, 20.0) * (1.0 - smoothstep(0.97, 1.0, cHead2)) * 2.0;\n"
+			"float goldRail = (r1Core * (0.38 + cTrail1 * 1.35) + flare1) + (r3Core * (0.28 + cTrail3 * 1.10));\n"
+			"float silverRail = r2Core * (0.35 + cTrail2 * 1.30) + flare2;\n"
+			"// 3) 散落暖金星尘散景光斑（Bokeh Sparkles，精致小巧亮芯星点）\n"
+			"float2 spUV = float2(UV.x * 6.5 * scale - Time * AnimSpeed * 0.60, v * 7.5);\n"
+			"float2 spID = floor(spUV);\n"
+			"float2 spF = frac(spUV) - 0.5;\n"
+			"float spH1 = frac(sin(dot(spID, float2(93.7, 251.3))) * 31947.2);\n"
+			"float spH2 = frac(sin(dot(spID, float2(187.1, 79.4))) * 19471.8);\n"
+			"float2 spOff = float2(spH1 - 0.5, spH2 - 0.5) * 0.62;\n"
+			"float spR = length(spF - spOff);\n"
+			"float spTwinkle = 0.45 + 0.55 * (0.5 + 0.5 * sin(Time * (2.2 + spH1 * 4.2) + spH2 * 15.0));\n"
+			"float bokeh = step(0.66, spH1) * ((1.0 - smoothstep(0.025, 0.095, spR)) * 1.35 + exp(-spR * 18.0) * 0.45) * spTwinkle;\n"
+			"// 合成颜色与透明度\n"
+			"float3 glassRGB = float3(0.03, 0.05, 0.09) * baseTint;\n"
+			"float3 silverUI = float3(0.76, 0.88, 1.0) * lerp(float3(1.0, 1.0, 1.0), baseTint, 0.35);\n"
+			"float3 alertRGB = float3(1.0, 0.14, 0.04);\n"
+			"float3 goldRGB = float3(1.0, 0.66, 0.24) * lerp(float3(1.0, 1.0, 1.0), baseTint, 0.42);\n"
+			"float3 pureHot = float3(1.0, 0.98, 0.94);\n"
+			"float3 cardRGB = glassRGB + silverUI * (cardBorder * 1.10 + waveBars * 0.82 + textLines * 0.65) + alertRGB * alertBar * 1.95;\n"
+			"float3 railRGB = goldRGB * goldRail * 1.45 + silverUI * silverRail * 1.25 + pureHot * saturate((flare1 + flare2) * 0.62 + goldRail * 0.28 + bokeh * 0.45) + goldRGB * bokeh * 1.45;\n"
+			"float3 outRGB = cardRGB * detailW + railRGB + glassRGB * (1.0 - detailW) * 0.5;\n"
+			"float edgeSoft = smoothstep(0.0, 0.04, v) * smoothstep(0.0, 0.04, 1.0 - v);\n"
+			"float uiAlpha = saturate(cardGlass + cardBorder * 0.85 + alertBar * 0.90 + waveBars * 0.65 + textLines * 0.55) * detailW;\n"
+			"float railAlpha = saturate(goldRail * 0.78 + silverRail * 0.72 + bokeh * 0.65);\n"
+			"float farAlpha = 0.42;\n"
+			"float finalAlpha = saturate(max(lerp(farAlpha, uiAlpha, detailW), railAlpha) * edgeSoft * endFade);\n"
+			"return float4(outRGB, finalAlpha);\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_HoloDataStream"), Code, 1.40f, 0.95f, 0.70f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f);
 	}
 
 	/**
@@ -1733,6 +2199,54 @@ namespace RVDMatBuilderInternal
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SlimArrow.M_RVD_Ribbon_SlimArrow"),
 			FLinearColor(1.0f, 0.80f, 0.28f, 1.0f), 1.24f, 0.95f, 0.62f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
 
+		AddPreset(TEXT("Ribbon_HollowOutline"), TEXT("空心双边轮廓线(燕尾)"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,空心,双边,轮廓,描边,燕尾,管套,hollow,outline,double,swallowtail,pathtracer"),
+			TEXT("复刻 Simple Path Tracer 空心双边轮廓线：锐利双边高光轨 + 极清透中空内腔 + 自动起止封口，绝配燕尾箭头与多停点渐变色"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_HollowOutline.M_RVD_Ribbon_HollowOutline"),
+			FLinearColor(0.24f, 0.86f, 1.0f, 1.0f), 1.28f, 0.95f, 0.55f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_OccludedXRay"), TEXT("深度遮挡变色虚线(单Pass)"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,遮挡,穿墙,透视,变色,虚线,深度,occluded,xray,shaded,behind,wall,pathtracer"),
+			TEXT("复刻 Simple Path Tracer 遮挡变色线：前景高亮实线，被柱体/建筑/地形遮挡处单 DrawCall 自动切换为异色透视虚线"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_OccludedXRay.M_RVD_Ribbon_OccludedXRay"),
+			FLinearColor(1.0f, 0.56f, 0.14f, 1.0f), 1.28f, 0.95f, 0.65f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_TransverseTicks"), TEXT("横向刻度短杠线(带端标)"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,刻度,短杠,竖杠,横向,标尺,端标,ticks,transverse,ruler,cap,pathtracer"),
+			TEXT("复刻 Simple Path Tracer 横向刻度短杠 | | | |，原生支持纯着色器 TBar/圆环/叉号/圆点起止端标"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_TransverseTicks.M_RVD_Ribbon_TransverseTicks"),
+			FLinearColor(0.98f, 0.78f, 0.24f, 1.0f), 1.26f, 0.95f, 0.45f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_CrossXTrail"), TEXT("战术×交叉符号阵列线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,叉号,交叉,符号,警示,禁行,cross,x,mark,trail,pathtracer"),
+			TEXT("复刻 Simple Path Tracer × × × 交叉符号阵列，高辨识度标记禁行、爆破或危险折线路径"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_TransverseTicks.M_RVD_Ribbon_TransverseTicks"),
+			FLinearColor(1.0f, 0.36f, 0.24f, 1.0f), 1.28f, 0.95f, 0.48f, 1.0f, ERVDRibbonPatternMode::Dashed);
+
+		AddPreset(TEXT("Ribbon_RailroadLadder"), TEXT("双轨铁道枕木测绘线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,铁道,枕木,轨道,双轨,测绘,梯子,railroad,ladder,railway,track,pathtracer"),
+			TEXT("复刻双轨铁道枕木 |=|=|=，两侧细导轨加等距横向枕木横梁，适合轨道交通与工程测绘线路"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_TransverseTicks.M_RVD_Ribbon_TransverseTicks"),
+			FLinearColor(0.32f, 0.94f, 0.76f, 1.0f), 1.24f, 0.95f, 0.40f, 1.0f, ERVDRibbonPatternMode::Dotted);
+
+		AddPreset(TEXT("Ribbon_CyberHexStream"), TEXT("赛博绯红蜂窝数据流带(复刻)"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,赛博,蜂窝,六边形,红光,数据流,碎裂,激光,彗星,cyber,hex,stream,crimson,matrix"),
+			TEXT("1:1 复刻概念图 1：绯红双框六边形蜂窝阵列 + 边缘不规则裂变浮片 + 内部闪烁微LED点阵 + 两侧锐利红白激光彗星丝"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CyberHexStream.M_RVD_Ribbon_CyberHexStream"),
+			FLinearColor(1.0f, 0.14f, 0.22f, 1.0f), 1.45f, 0.96f, 0.75f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_HoloDataStream"), TEXT("轨道全息数据流光幕带(复刻)"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,全息,数据流,轨道,光幕,卡片,UI,流金,竖立,立式,holo,data,stream,orbital,hud,gold"),
+			TEXT("1:1 复刻概念图 2：3 层视差半透玻璃 HUD 数据卡（银白细框+红橙警示条+微波形）+ 炽热流金/银白高速光轨与散景星尘"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_HoloDataStream.M_RVD_Ribbon_HoloDataStream"),
+			FLinearColor(1.0f, 0.92f, 0.82f, 1.0f), 1.40f, 0.95f, 0.70f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_RainbowGradient"), TEXT("多停点全彩渐变霓虹带"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,彩虹,渐变,多色,热力,速度,梯度,rainbow,gradient,multi,color,spectrum"),
+			TEXT("搭配 ColorGradientStops 多停点顶点色渐变：从洋红→暖橙→柠檬黄→翡翠青→冰蓝丝滑过渡"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_NeonGlow.M_RVD_Ribbon_NeonGlow"),
+			FLinearColor(1.0f, 1.0f, 1.0f, 1.0f), 1.32f, 0.95f, 0.65f, 1.0f, ERVDRibbonPatternMode::Solid);
+
 		// ---- 3D 管道类 (2) ----
 		AddPreset(TEXT("Pipe_EnergyPulse"), TEXT("立体能量脉冲3D管道"), ERVDMaterialCategory::Pipe,
 			TEXT("管道,3D,能量,脉冲,管线,pipe,tube,energy,pulse"),
@@ -1849,7 +2363,7 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 {
 	using namespace RVDMatBuilderInternal;
 
-	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 开始构建 RuntimeVectorDrawing 插件内置 22 套材质资产与关键字预设 DataTable..."));
+	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 开始构建 RuntimeVectorDrawing 插件内置 27 套材质资产与 38 行关键字预设 DataTable..."));
 
 	int32 SavedCount = 0;
 	auto RunStep = [&SavedCount](const bool bOk) -> bool
@@ -1872,6 +2386,11 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 	bAllOk &= RunStep(BuildRibbonDashDotMaterial(TEXT("M_RVD_Ribbon_DashDot")));
 	bAllOk &= RunStep(BuildRibbonSymbolArrayMaterial(TEXT("M_RVD_Ribbon_SymbolArray")));
 	bAllOk &= RunStep(BuildRibbonSlimArrowMaterial(TEXT("M_RVD_Ribbon_SlimArrow")));
+	bAllOk &= RunStep(BuildRibbonHollowOutlineMaterial(TEXT("M_RVD_Ribbon_HollowOutline")));
+	bAllOk &= RunStep(BuildRibbonOccludedXRayMaterial(TEXT("M_RVD_Ribbon_OccludedXRay")));
+	bAllOk &= RunStep(BuildRibbonTransverseTicksMaterial(TEXT("M_RVD_Ribbon_TransverseTicks")));
+	bAllOk &= RunStep(BuildRibbonCyberHexStreamMaterial(TEXT("M_RVD_Ribbon_CyberHexStream")));
+	bAllOk &= RunStep(BuildRibbonHoloDataStreamMaterial(TEXT("M_RVD_Ribbon_HoloDataStream")));
 	bAllOk &= RunStep(BuildPipeEnergyMaterial(TEXT("M_RVD_PipeEnergy")));
 	bAllOk &= RunStep(BuildPipeHelixMaterial(TEXT("M_RVD_PipeEnergy_Helix")));
 	bAllOk &= RunStep(BuildPolygonZoneMaterial(TEXT("M_RVD_PolygonZone")));
@@ -1893,7 +2412,7 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 
 	if (!bAllOk)
 	{
-		UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 部分内置材质或预设表构建失败（材质成功 %d/22）！"), SavedCount);
+		UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 部分内置材质或预设表构建失败（材质成功 %d/27）！"), SavedCount);
 		return false;
 	}
 
