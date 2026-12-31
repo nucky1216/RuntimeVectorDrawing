@@ -232,7 +232,7 @@ enum class ERVDPolygonWallStyle : uint8
 	FrostedDataBus      = 9 UMETA(DisplayName = "多层磨砂黑玻数据总线(复刻)"),
 	/** 碎裂多边形裂隙脉冲墙（精确 Voronoi 玄武岩碎块 + 径向裂隙冲击波 + 电蓝→绯红→炽橙周期变色） */
 	VoronoiFracture     = 10 UMETA(DisplayName = "碎裂多边形裂隙脉冲(复刻)"),
-	/** 赛博 PCB 电路主板墙（无文字可平铺 45° 多股走线 + 金针脚 IC 芯片岛 + 慢速呼吸光晕波） */
+	/** 赛博 PCB 集成电路走线墙（无 CPU 方块，双层无缝 45° 多股 Truchet 走线 + 过孔焊盘 + 连续流动脉冲波） */
 	CyberPCBTrace       = 11 UMETA(DisplayName = "赛博PCB电路主板墙(复刻)")
 };
 

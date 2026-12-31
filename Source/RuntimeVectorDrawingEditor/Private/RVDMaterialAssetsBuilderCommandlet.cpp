@@ -1395,10 +1395,11 @@ namespace RVDMatBuilderInternal
 	}
 
 	/**
-	 * 11.10) 围墙示例 12 — 赛博 PCB 电路主板墙（M_RVD_PolygonWall_CyberPCB，复刻 Pin 1001347298401651725）：
-	 * - 无文字可任意长度无缝平铺：暗靛枪灰方片 IC 芯片岛 + 紫色硅芯 + 四周金色 QFP 针脚梳；
-	 * - 外围 45° 折角多股并行蓝色电路走线 + 圆形过孔焊盘（Via Dots）；
-	 * - 缓慢飘移的 3 股宽柔区域照明波掠过静态电路板，在午夜蓝 -> 电光宝蓝 -> 冰青白高光之间呼吸切换。
+	 * 11.10) 围墙示例 12 — 赛博 PCB 集成电路走线墙（M_RVD_PolygonWall_CyberPCB）：
+	 * - 完全移除 CPU/IC 芯片方片与金针脚，纯以双层严格端口对齐的 3 股 45° 倒角 Truchet 集成电路网络铺满；
+	 * - 端口严格锁死在单元格四边对称坐标 {-0.16, 0.0, +0.16}，单位梯度八边形度量保证直线与 45° 斜切严格等宽且 100% 零接缝不断线；
+	 * - 所有 fwidth 均在连续坐标 qA / qB 上计算（严禁对 frac 后局部坐标求导），流动能量波完全基于连续世界坐标与对称轨道值，跨格零跳变；
+	 * - 方案 A 默认熏黑半透电子围栏 + 顶部渐隐 + 千米级 FP16 安全 UV1 拐角光柱。
 	 */
 	static bool BuildPolygonWallCyberPCBMaterial(const FString& AssetName)
 	{
@@ -1409,60 +1410,100 @@ namespace RVDMatBuilderInternal
 			"float spd = ScanSpeed;\n"
 			"float hDeriv = max(fwidth(h), 0.004);\n"
 			"float vertFade = lerp(1.0, pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.25, 4.0) * 0.52), 0.68) * (1.0 - smoothstep(0.92, 1.0, h) * 0.35);\n"
-			"float2 mp = float2(UV.x * 1.65, h * 1.25) * sc;\n"
-			"float pd = max(fwidth(mp.x), fwidth(mp.y));\n"
-			"float detailW = 1.0 - smoothstep(0.14, 0.46, pd);\n"
-			"float2 mid = floor(mp);\n"
-			"float2 mf = frac(mp) - 0.5;\n"
-			"float2 amf = abs(mf);\n"
-			"float boxMax = max(amf.x, amf.y);\n"
-			"float chipBody = 1.0 - smoothstep(0.155, 0.170, boxMax);\n"
-			"float chipInner = 1.0 - smoothstep(0.095, 0.110, boxMax);\n"
-			"float chipRim = 1.0 - smoothstep(0.005, 0.016, abs(boxMax - 0.155));\n"
-			"float pinBand = smoothstep(0.152, 0.162, boxMax) * (1.0 - smoothstep(0.195, 0.205, boxMax));\n"
-			"float pinComb = max(step(0.45, frac(mf.x * 24.0)) * step(amf.x, 0.145), step(0.45, frac(mf.y * 24.0)) * step(amf.y, 0.145));\n"
-			"float goldPins = pinBand * pinComb * detailW;\n"
-			"// 纤细精致的 45° 多股 PCB 走线束（留出深邃午夜蓝基板负空间）\n"
-			"float2 rp = float2(mf.x + mf.y, mf.x - mf.y) * 0.7071068;\n"
-			"float laneIdX = floor(mf.x * 8.0 + 0.5);\n"
-			"float laneIdY = floor(mf.y * 8.0 + 0.5);\n"
-			"float laneMaskX = step(0.32, frac(sin(dot(mid + float2(laneIdX * 1.7, 3.1), float2(71.3, 19.7))) * 43758.5453));\n"
-			"float laneMaskY = step(0.38, frac(sin(dot(mid + float2(5.3, laneIdY * 1.9), float2(37.1, 89.3))) * 43758.5453));\n"
-			"float orthoX = (1.0 - smoothstep(0.025, 0.075, abs(mf.x * 8.0 - laneIdX))) * laneMaskX;\n"
-			"float orthoY = (1.0 - smoothstep(0.025, 0.075, abs(mf.y * 8.0 - laneIdY))) * laneMaskY;\n"
-			"float diagId = floor(rp.x * 7.0 + 0.5);\n"
-			"float diagMask = step(0.45, frac(sin(dot(mid + float2(diagId * 2.3, 7.1), float2(53.7, 41.9))) * 43758.5453));\n"
-			"float diagZone = step(0.20, amf.x) * step(0.20, amf.y);\n"
-			"float diagTrace = (1.0 - smoothstep(0.025, 0.075, abs(rp.x * 7.0 - diagId))) * diagMask * diagZone;\n"
-			"float traceMask = saturate(max(max(orthoX, orthoY), diagTrace)) * (1.0 - chipBody) * detailW;\n"
-			"float traceGlow = saturate(max(exp(-abs(mf.x * 8.0 - laneIdX) * 8.5) * laneMaskX, exp(-abs(mf.y * 8.0 - laneIdY) * 8.5) * laneMaskY)) * (1.0 - chipBody) * detailW;\n"
-			"float2 viaCellId = floor(mf * 4.0);\n"
-			"float viaActive = step(0.56, frac(sin(dot(mid + viaCellId, float2(91.7, 47.3))) * 43758.5453));\n"
-			"float2 viaCell = frac(mf * 4.0) - 0.5;\n"
-			"float viaDist = length(viaCell);\n"
-			"float viaRing = (1.0 - smoothstep(0.035, 0.095, abs(viaDist - 0.14))) * (1.0 - chipBody) * step(0.21, boxMax) * viaActive * detailW;\n"
-			"// 多帧实测：3 股缓慢漂移的宽柔区域照明波掠过深邃午夜蓝电路板\n"
-			"float w1 = 0.5 + 0.5 * sin(UV.x * 2.0 + h * 1.7 - Time * spd * 0.42);\n"
-			"float w2 = 0.5 + 0.5 * sin(UV.x * 1.2 - h * 2.3 + Time * spd * 0.31 + 2.1);\n"
-			"float w3 = 0.5 + 0.5 * sin(UV.x * 2.8 + Time * spd * 0.55 + 4.3);\n"
-			"float energySwell = saturate(0.08 + pow(max(w1 * 0.55 + w2 * 0.45, 0.001), 2.4) * 1.05 + smoothstep(0.80, 1.0, w3) * 0.42);\n"
+			"// ===== Layer A: 前景主干 3 股 45° 倒角无缝 Truchet 集成电路网 =====\n"
+			"float2 qA = float2(UV.x * 2.0, h * 1.45) * sc;\n"
+			"float pdA = max(fwidth(qA.x), fwidth(qA.y));\n"
+			"float detailA = 1.0 - smoothstep(0.11, 0.38, pdA);\n"
+			"float aaA = clamp(pdA * 0.65, 0.008, 0.032);\n"
+			"float2 cidA = floor(qA);\n"
+			"float2 fA = frac(qA) - 0.5;\n"
+			"float rndA = frac(sin(dot(cidA, float2(127.1, 311.7))) * 43758.5453);\n"
+			"float dA = 1.0;\n"
+			"float laneSymA = 0.0;\n"
+			"float viaA = 0.0;\n"
+			"if (rndA < 0.72)\n"
+			"{\n"
+			"    float2 fRot = (rndA < 0.36) ? fA : float2(-fA.x, fA.y);\n"
+			"    float2 u1 = abs(fRot - float2(0.5, 0.5));\n"
+			"    float2 u2 = abs(fRot + float2(0.5, 0.5));\n"
+			"    float m1 = max(max(u1.x, u1.y), (u1.x + u1.y) * 0.70710678);\n"
+			"    float m2 = max(max(u2.x, u2.y), (u2.x + u2.y) * 0.70710678);\n"
+			"    float m = min(m1, m2);\n"
+			"    dA = abs(abs(m - 0.50) - 0.16);\n"
+			"    dA = min(dA, abs(m - 0.50));\n"
+			"    laneSymA = (abs(m - 0.50) < 0.08) ? 0.0 : 0.16;\n"
+			"    float dv1 = length(fRot - float2(0.14645, 0.14645));\n"
+			"    float dv2 = length(fRot + float2(0.14645, 0.14645));\n"
+			"    float dv = min(dv1, dv2);\n"
+			"    viaA = (1.0 - smoothstep(0.012, 0.012 + aaA, abs(dv - 0.056))) * step(0.18, rndA);\n"
+			"}\n"
+			"else\n"
+			"{\n"
+			"    float ay = abs(fA.y);\n"
+			"    float ax = abs(fA.x);\n"
+			"    float dH = min(ay, abs(ay - 0.16));\n"
+			"    float dV = min(ax, abs(ax - 0.16));\n"
+			"    float hOver = step(0.50, frac(rndA * 7.3));\n"
+			"    float gapH = smoothstep(0.19, 0.28, ay);\n"
+			"    float gapV = smoothstep(0.19, 0.28, ax);\n"
+			"    float dTop = (hOver > 0.5) ? dH : dV;\n"
+			"    float dBot = (hOver > 0.5) ? lerp(1.0, dV, gapH) : lerp(1.0, dH, gapV);\n"
+			"    dA = min(dTop, dBot);\n"
+			"    laneSymA = (dTop <= dBot) ? ((hOver > 0.5) ? ((ay < 0.08) ? 0.0 : 0.16) : ((ax < 0.08) ? 0.0 : 0.16)) : ((hOver > 0.5) ? ((ax < 0.08) ? 0.0 : 0.16) : ((ay < 0.08) ? 0.0 : 0.16));\n"
+			"    float dvC = length(fA);\n"
+			"    viaA = (1.0 - smoothstep(0.012, 0.012 + aaA, abs(dvC - 0.062))) * step(0.84, rndA);\n"
+			"}\n"
+			"float traceA = (1.0 - smoothstep(0.020, 0.020 + aaA, dA)) * detailA;\n"
+			"float glowA = exp(-dA * 18.0) * detailA;\n"
+			"viaA *= detailA;\n"
+			"// ===== Layer B: 底层细密子网层（同构 100% 无缝端口对齐） =====\n"
+			"float2 qB = qA * 2.0 + float2(0.5, 0.5);\n"
+			"float pdB = pdA * 2.0;\n"
+			"float detailB = 1.0 - smoothstep(0.12, 0.42, pdB);\n"
+			"float aaB = clamp(pdB * 0.70, 0.012, 0.045);\n"
+			"float2 cidB = floor(qB);\n"
+			"float2 fB = frac(qB) - 0.5;\n"
+			"float rndB = frac(sin(dot(cidB, float2(269.5, 183.3))) * 43758.5453);\n"
+			"float dB = 1.0;\n"
+			"if (rndB < 0.76)\n"
+			"{\n"
+			"    float2 fRotB = (rndB < 0.38) ? fB : float2(-fB.x, fB.y);\n"
+			"    float2 ub1 = abs(fRotB - float2(0.5, 0.5));\n"
+			"    float2 ub2 = abs(fRotB + float2(0.5, 0.5));\n"
+			"    float mb = min(max(max(ub1.x, ub1.y), (ub1.x + ub1.y) * 0.70710678), max(max(ub2.x, ub2.y), (ub2.x + ub2.y) * 0.70710678));\n"
+			"    dB = min(abs(mb - 0.50), abs(abs(mb - 0.50) - 0.16));\n"
+			"}\n"
+			"else\n"
+			"{\n"
+			"    dB = min(min(abs(fB.y), abs(abs(fB.y) - 0.16)), min(abs(fB.x), abs(abs(fB.x) - 0.16)));\n"
+			"}\n"
+			"float traceB = (1.0 - smoothstep(0.018, 0.018 + aaB, dB)) * detailB;\n"
+			"// ===== 100% 跨格连续流动信号脉冲波（绝不混入离散 floor 随机数） =====\n"
+			"float t = Time * spd;\n"
+			"float flowX = pow(0.5 + 0.5 * sin((qA.x * 1.45 - t * 1.85) + laneSymA * 6.5), 5.0);\n"
+			"float flowY = pow(0.5 + 0.5 * sin((qA.y * 1.75 - qA.x * 0.65 - t * 1.45) - laneSymA * 4.8), 6.0);\n"
+			"float flowDiag = pow(0.5 + 0.5 * sin(((qA.x + qA.y) * 1.15 - t * 1.20) + laneSymA * 3.5), 4.5);\n"
+			"float signalPulse = saturate(flowX * 0.75 + flowY * 0.85 + flowDiag * 0.65);\n"
+			"float w1 = 0.5 + 0.5 * sin(qA.x * 0.85 + qA.y * 0.95 - t * 0.42);\n"
+			"float w2 = 0.5 + 0.5 * sin(qA.x * 0.55 - qA.y * 1.25 + t * 0.33 + 2.1);\n"
+			"float energySwell = saturate(0.16 + pow(max(w1 * 0.55 + w2 * 0.45, 0.001), 1.9) * 0.95);\n"
+			"// ===== 色彩合成：深午夜蓝基板 + 底层微网 + 高对比宝蓝/冰青白芯脉冲总线 =====\n"
 			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.05, 0.16, 0.40));\n"
 			"float3 deepNavy = float3(0.012, 0.028, 0.075);\n"
-			"float3 royalBlue = lerp(float3(0.05, 0.46, 1.0), baseCol, 0.45);\n"
+			"float3 subBlue = lerp(float3(0.04, 0.24, 0.62), baseCol, 0.30);\n"
+			"float3 royalBlue = lerp(float3(0.05, 0.48, 1.0), baseCol, 0.45);\n"
 			"float3 iceHot = float3(0.76, 0.97, 1.0);\n"
-			"float3 goldCol = float3(0.86, 0.72, 0.42);\n"
-			"float3 chipCol = lerp(float3(0.07, 0.09, 0.17), float3(0.20, 0.18, 0.42), chipInner);\n"
 			"float baseLine = 1.0 - smoothstep(0.0, max(0.042, hDeriv * 2.0), h);\n"
-			"float topLine = (1.0 - smoothstep(max(0.004, hDeriv * 0.6), max(0.018, hDeriv * 2.0), abs(h - 0.985))) * 0.65;\n"
-			"float3 pcbTraceRGB = royalBlue * (traceMask * (0.35 + energySwell * 1.15) + traceGlow * energySwell * 0.36 + viaRing * 0.85) + iceHot * (traceMask * pow(max(energySwell, 0.001), 2.0) * 1.15 + viaRing * energySwell * 0.55);\n"
-			"float3 chipRGB = chipCol * chipBody + royalBlue * chipRim * (0.38 + energySwell * 0.72) + goldCol * goldPins * (0.78 + energySwell * 0.48);\n"
-			"float farAvg = (1.0 - detailW) * (0.14 + energySwell * 0.18) * vertFade;\n"
-			"float3 surfaceRGB = (deepNavy * (0.75 + bg * 0.65) + pcbTraceRGB + chipRGB) * vertFade + royalBlue * farAvg;\n"
-			"surfaceRGB += lerp(royalBlue, iceHot, 0.55) * (baseLine * 1.08 + topLine * 0.62);\n"
-			"float alpha = saturate((lerp(0.20, 0.90, bg) + chipBody * 0.28 + goldPins * 0.42 + traceMask * (0.34 + energySwell * 0.52) + viaRing * 0.42) * vertFade + farAvg * 0.35 + baseLine * 0.74 + topLine * 0.48);\n"
-			"float3 beamAccentCol = lerp(royalBlue, iceHot, 0.25);\n"
+			"float topLine = (1.0 - smoothstep(max(0.004, hDeriv * 0.6), max(0.018, hDeriv * 2.0), abs(h - 0.985))) * 0.68;\n"
+			"float3 subRGB = subBlue * traceB * (0.28 + energySwell * 0.42);\n"
+			"float3 mainRGB = royalBlue * (traceA * (0.38 + energySwell * 0.85) + glowA * (0.14 + signalPulse * 0.55) + viaA * (0.65 + energySwell * 0.75)) + iceHot * (traceA * signalPulse * 1.45 + viaA * signalPulse * 0.85);\n"
+			"float farAvg = (1.0 - detailA) * (0.16 + energySwell * 0.22) * vertFade;\n"
+			"float3 surfaceRGB = (deepNavy * (0.72 + bg * 0.62) + subRGB + mainRGB) * vertFade + royalBlue * farAvg;\n"
+			"surfaceRGB += lerp(royalBlue, iceHot, 0.58) * (baseLine * 1.12 + topLine * 0.65);\n"
+			"float alpha = saturate((lerp(0.18, 0.88, bg) + traceB * 0.22 + traceA * (0.42 + signalPulse * 0.48) + glowA * (0.10 + signalPulse * 0.26) + viaA * 0.55) * vertFade + farAvg * 0.36 + baseLine * 0.76 + topLine * 0.48);\n"
+			"float3 beamAccentCol = lerp(royalBlue, iceHot, 0.28);\n"
 		);
-		return BuildRichMultiTonePolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_CyberPCB"), Code, 1.26f, 0.90f, 1.15f, 0.85f, 1.0f, 0.46f, 1.58f, 40.0f);
+		return BuildRichMultiTonePolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_CyberPCB"), Code, 1.26f, 0.90f, 1.15f, 0.88f, 1.0f, 0.44f, 1.58f, 40.0f);
 	}
 
 	/**
@@ -2947,11 +2988,11 @@ namespace RVDMatBuilderInternal
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_VoronoiFracture.M_RVD_PolygonWall_VoronoiFracture"),
 			FLinearColor(1.0f, 0.24f, 0.08f, 0.90f), 1.26f, 0.90f, 0.90f, 1.0f);
 
-		AddPreset(TEXT("Wall_CyberPCBTrace"), TEXT("赛博PCB电路主板墙(复刻)"), ERVDMaterialCategory::Wall,
-			TEXT("围墙,PCB,主板,电路板,芯片,金针脚,走线,过孔,呼吸,pcb,circuit,motherboard,chip,via"),
-			TEXT("无文字无缝平铺 45° 多股 PCB 电路走线 + 圆形过孔 + 金针脚 IC 芯片岛 + 慢速呼吸光晕波"),
+		AddPreset(TEXT("Wall_CyberPCBTrace"), TEXT("赛博PCB集成电路走线墙(无缝)"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,PCB,主板,电路板,集成电路,走线,过孔,无缝,联通,流动,pcb,circuit,motherboard,via,seamless"),
+			TEXT("无 CPU 方块干扰，双层严格端口对齐 45° 多股 Truchet 无缝集成电路网络 + 零裁切过孔 + 跨格连续高速信号脉冲波"),
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CyberPCB.M_RVD_PolygonWall_CyberPCB"),
-			FLinearColor(0.14f, 0.62f, 1.0f, 0.90f), 1.26f, 0.90f, 0.85f, 1.0f);
+			FLinearColor(0.14f, 0.62f, 1.0f, 0.90f), 1.26f, 0.90f, 0.88f, 1.0f);
 
 		// ---- POI 类 (1) ----
 		AddPreset(TEXT("POI_RadarPulse"), TEXT("POI地面脉冲雷达圆环"), ERVDMaterialCategory::POI,

@@ -286,7 +286,7 @@ void SpawnViaNativeJson(const UObject* WorldContext)
 | **3D围墙** | <img src="Docs/Images/mat_29_wall_dual_hex_armor.jpg" width="240" alt="M_RVD_PolygonWall_DualHexArmor" /> | `M_RVD_PolygonWall_DualHexArmor` | `Wall_DualToneHexArmor` | 双色温、蜂窝装甲、电弧、暖金、冷青、dualhex、armor、arc |
 | **3D围墙** | <img src="Docs/Images/mat_30_wall_frosted_data_bus.jpg" width="240" alt="M_RVD_PolygonWall_FrostedDataBus" /> | `M_RVD_PolygonWall_FrostedDataBus` | `Wall_FrostedDataBus` | 磨砂、黑玻、玻璃、数据总线、景深、彗星、frosted、databus |
 | **3D围墙** | <img src="Docs/Images/mat_31_wall_voronoi_fracture.jpg" width="240" alt="M_RVD_PolygonWall_VoronoiFracture" /> | `M_RVD_PolygonWall_VoronoiFracture` | `Wall_VoronoiFracture` | 碎裂、裂隙、熔岩、冲击波、多边形碎块、voronoi、fracture |
-| **3D围墙** | <img src="Docs/Images/mat_32_wall_cyber_pcb.jpg" width="240" alt="M_RVD_PolygonWall_CyberPCB" /> | `M_RVD_PolygonWall_CyberPCB` | `Wall_CyberPCBTrace` | PCB、主板、电路板、芯片、金针脚、过孔、pcb、circuit |
+| **3D围墙** | <img src="Docs/Images/mat_32_wall_cyber_pcb.jpg" width="240" alt="M_RVD_PolygonWall_CyberPCB" /> | `M_RVD_PolygonWall_CyberPCB` | `Wall_CyberPCBTrace` | PCB、主板、电路板、集成电路、走线、过孔、无缝、pcb、circuit |
 | **POI** | <img src="Docs/Images/mat_16_poi_pulse_ring.jpg" width="240" alt="M_RVD_POIPulseRing" /> | `M_RVD_POIPulseRing` | `POI_RadarPulse` | POI、点位、锚点、脉冲、波纹、雷达 |
 
 ### 一键重新烘焙全部 32 套材质与 43 行预设 DataTable
