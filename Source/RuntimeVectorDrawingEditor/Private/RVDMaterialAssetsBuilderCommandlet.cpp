@@ -994,6 +994,478 @@ namespace RVDMatBuilderInternal
 	}
 
 	/**
+	 * 通用富色彩/多色温程序化 3D 围墙构建器（方案 A：熏黑半透电子围栏 + 顶部渐隐 + KM 级 FP16 安全 UV1 拐角光柱）：
+	 * - 暴露与 BuildProceduralPolygonWallMaterial 完全一致的 9 个标准参数，零 C++ 组件接口改动；
+	 * - CorePatternHlsl 需输出 float3 surfaceRGB, float alpha, float3 beamAccentCol。
+	 */
+	static bool BuildRichMultiTonePolygonWallMaterial(
+		const FString& AssetName,
+		const FString& CustomDesc,
+		const FString& CorePatternHlsl,
+		const float DefaultEmissiveStrength = 1.25f,
+		const float DefaultOpacity = 0.90f,
+		const float DefaultGradientPower = 1.15f,
+		const float DefaultScanSpeed = 0.85f,
+		const float DefaultScaleUV = 1.0f,
+		const float DefaultBackgroundFill = 0.44f,
+		const float DefaultCornerBeamStrength = 1.55f,
+		const float DefaultCornerBeamWidthCm = 38.0f)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord0 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, -20);
+		TexCoord0->CoordinateIndex = 0;
+		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 70);
+		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 160);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -340);
+
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -200);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), DefaultEmissiveStrength, -700, -40);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), DefaultOpacity, -700, 50);
+		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), DefaultGradientPower, -700, 140);
+		UMaterialExpressionScalarParameter* ScanSpeedParam = AddScalarParam(Mat, TEXT("ScanSpeed"), DefaultScanSpeed, -700, 230);
+		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), DefaultScaleUV, -700, 320);
+		UMaterialExpressionScalarParameter* BackgroundFillParam = AddScalarParam(Mat, TEXT("BackgroundFill"), DefaultBackgroundFill, -700, 410);
+		UMaterialExpressionScalarParameter* CornerBeamStrengthParam = AddScalarParam(Mat, TEXT("CornerBeamStrength"), DefaultCornerBeamStrength, -700, 500);
+		UMaterialExpressionScalarParameter* CornerBeamWidthParam = AddScalarParam(Mat, TEXT("CornerBeamWidthCm"), DefaultCornerBeamWidthCm, -700, 590);
+
+		const FString RichCornerBeamTailCode = TEXT(
+			"float u1x = isfinite(UV1.x) ? max(UV1.x, 0.0) : 25000.0;\n"
+			"float u1y = isfinite(UV1.y) ? max(UV1.y, 0.0) : 25000.0;\n"
+			"float dCorner = min(u1x, u1y);\n"
+			"float beamW = clamp(CornerBeamWidthCm, 4.0, 5000.0);\n"
+			"float beamStr = max(CornerBeamStrength, 0.0);\n"
+			"float rawPxCm = fwidth(dCorner);\n"
+			"rawPxCm = isfinite(rawPxCm) ? rawPxCm : 0.35;\n"
+			"float pxCm = clamp(rawPxCm, 0.35, beamW * 0.90);\n"
+			"float coreHalfW = min(max(beamW * 0.062, pxCm * 0.95), beamW * 0.55);\n"
+			"float farAtten = lerp(0.38, 1.0, saturate((beamW * 2.2) / max(rawPxCm, beamW * 0.40)));\n"
+			"float cornerCore = (1.0 - smoothstep(coreHalfW * 0.28, coreHalfW * 1.45, dCorner)) * farAtten;\n"
+			"float cornerHalo = exp(-dCorner / (beamW * 0.85)) * (1.0 - smoothstep(beamW * 2.1, beamW * 3.7, dCorner));\n"
+			"float beamVCore = lerp(0.45, 1.0, pow(max(1.0 - h, 0.001), 0.58));\n"
+			"float beamVHalo = pow(max(1.0 - h, 0.001), 1.05);\n"
+			"float beamCoreAdd = cornerCore * beamVCore * beamStr;\n"
+			"float beamHaloAdd = cornerHalo * beamVHalo * beamStr;\n"
+			"float3 beamHotCol = lerp(beamAccentCol, float3(0.96, 0.99, 1.0), 0.78);\n"
+			"float3 outRGB = surfaceRGB + beamHotCol * beamCoreAdd * 0.92 + beamAccentCol * beamHaloAdd * 0.42;\n"
+			"float finalAlpha = saturate(alpha + beamCoreAdd * 0.82 + beamHaloAdd * 0.40);\n"
+			"return float4(outRGB, finalAlpha);\n"
+		);
+
+		UMaterialExpressionCustom* WallCustom = AddExpr<UMaterialExpressionCustom>(Mat, -360, 140);
+		WallCustom->Description = CustomDesc;
+		WallCustom->OutputType = CMOT_Float4;
+		WallCustom->Inputs.Empty();
+		AddCustomInput(WallCustom, TEXT("UV"), TexCoord0);
+		AddCustomInput(WallCustom, TEXT("UV1"), TexCoord1);
+		AddCustomInput(WallCustom, TEXT("Time"), TimeNode);
+		AddCustomInput(WallCustom, TEXT("GradientPower"), GradientPowerParam);
+		AddCustomInput(WallCustom, TEXT("ScanSpeed"), ScanSpeedParam);
+		AddCustomInput(WallCustom, TEXT("ScaleUV"), ScaleUVParam);
+		AddCustomInput(WallCustom, TEXT("BackgroundFill"), BackgroundFillParam);
+		AddCustomInput(WallCustom, TEXT("CornerBeamStrength"), CornerBeamStrengthParam);
+		AddCustomInput(WallCustom, TEXT("CornerBeamWidthCm"), CornerBeamWidthParam);
+		AddCustomInput(WallCustom, TEXT("BaseColor"), VertColor);
+		AddCustomInput(WallCustom, TEXT("TintColor"), ColorParam);
+		WallCustom->Code = CorePatternHlsl + RichCornerBeamTailCode;
+
+		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 40);
+		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
+		RGBMask->Input.Connect(0, WallCustom);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
+		AlphaMask->Input.Connect(0, WallCustom);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -40);
+		RawEmissive->A.Connect(0, RGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 280, -40);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, AdaptedEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
+
+	/**
+	 * 11.6) 围墙示例 8 — 动态立方体电路矩阵墙（M_RVD_PolygonWall_CubeMatrix，复刻 Pin 845550898803364377）：
+	 * - 多帧实测动态：深炭灰倒角 2.5D 方砖矩阵随独立相位轻柔 Z 起伏与微倾明暗变化；
+	 * - 多象限 0°/90° 缝隙游走蛇形光脉（竖缝与横缝各自带头尾衰减拖尾，交点衔接形成 L/U 折角与阶梯光轨）；
+	 * - 方案 A 默认熏黑半透（bg=0.46）+ 顶部柔和消散 + 锐利接地亮边与绯红/珊瑚白热芯溢色。
+	 */
+	static bool BuildPolygonWallCubeMatrixMaterial(const FString& AssetName)
+	{
+		const FString Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float sc = clamp(ScaleUV, 0.25, 8.0);\n"
+			"float bg = saturate(BackgroundFill);\n"
+			"float spd = ScanSpeed;\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
+			"float vertFade = lerp(1.0, pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.25, 4.0) * 0.55), 0.72) * (1.0 - smoothstep(0.92, 1.0, h) * 0.35);\n"
+			"float2 p = float2(UV.x * 4.5, h * 3.0) * sc;\n"
+			"float pd = max(fwidth(p.x), fwidth(p.y));\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.48, pd);\n"
+			"float2 id = floor(p);\n"
+			"float2 f = frac(p);\n"
+			"float2 q = abs(f - 0.5);\n"
+			"float edgeDist = 0.5 - max(q.x, q.y);\n"
+			"float ph = frac(sin(dot(id, float2(127.1, 311.7))) * 43758.5453);\n"
+			"float ph2 = frac(sin(dot(id, float2(269.5, 183.3))) * 43758.5453);\n"
+			"// 砖块轻柔 Z 起伏与倒角伪 3D 微倾高光\n"
+			"float zWave = 0.5 + 0.5 * sin(Time * spd * 1.15 + ph * 6.28318);\n"
+			"float bevel = smoothstep(0.03, 0.14, edgeDist);\n"
+			"float innerChamfer = smoothstep(0.025, 0.075, edgeDist) * (1.0 - smoothstep(0.075, 0.15, edgeDist));\n"
+			"float tiltLight = 0.65 + 0.35 * ((f.x - 0.5) * (ph - 0.5) + (f.y - 0.5) * (ph2 - 0.5)) * 2.2;\n"
+			"float mortar = 1.0 - smoothstep(0.015, 0.065, edgeDist);\n"
+			"// 0°/90° 缝隙游走蛇形光脉（竖缝与横缝独立多相位追逐，形成 L/U 折角与阶梯光轨）\n"
+			"float vIdx = floor(p.x + 0.5);\n"
+			"float vDist = abs(p.x - vIdx);\n"
+			"float vRnd = frac(sin(vIdx * 91.7 + 13.1) * 43758.5453);\n"
+			"float vDir = (vRnd > 0.5) ? 1.0 : -1.0;\n"
+			"float vGate = step(0.28, frac(sin(vIdx * 37.3 + floor(Time * spd * 0.24 + vRnd * 7.0) * 19.7) * 43758.5453));\n"
+			"float vPhase = frac((p.y * 0.24) - Time * spd * (0.42 + vRnd * 0.28) * vDir + vRnd * 5.0);\n"
+			"float vPulse = smoothstep(0.0, 0.09, vPhase) * (1.0 - smoothstep(0.09, 0.50, vPhase)) * vGate;\n"
+			"float vCellActive = step(0.32, frac(sin(vIdx * 17.3 + floor(p.y) * 53.7) * 43758.5453));\n"
+			"float vLine = (1.0 - smoothstep(0.012, 0.052, vDist)) * vPulse * lerp(0.45, 1.0, vCellActive);\n"
+			"float vSpill = exp(-vDist * 10.5) * vPulse * lerp(0.35, 0.85, vCellActive);\n"
+			"float hIdx = floor(p.y + 0.5);\n"
+			"float hDist = abs(p.y - hIdx);\n"
+			"float hRnd = frac(sin(hIdx * 71.3 + 29.7) * 43758.5453);\n"
+			"float hDir = (hRnd > 0.5) ? 1.0 : -1.0;\n"
+			"float hGate = step(0.30, frac(sin(hIdx * 43.9 + floor(Time * spd * 0.22 + hRnd * 9.0) * 23.1) * 43758.5453));\n"
+			"float hPhase = frac((p.x * 0.20) - Time * spd * (0.46 + hRnd * 0.26) * hDir + hRnd * 3.7);\n"
+			"float hPulse = smoothstep(0.0, 0.09, hPhase) * (1.0 - smoothstep(0.09, 0.48, hPhase)) * hGate;\n"
+			"float hCellActive = step(0.34, frac(sin(hIdx * 31.7 + floor(p.x) * 47.3) * 43758.5453));\n"
+			"float hLine = (1.0 - smoothstep(0.012, 0.052, hDist)) * hPulse * lerp(0.45, 1.0, hCellActive);\n"
+			"float hSpill = exp(-hDist * 10.5) * hPulse * lerp(0.35, 0.85, hCellActive);\n"
+			"float seamCore = saturate(max(vLine, hLine)) * detailW;\n"
+			"float seamGlow = saturate(vSpill + hSpill) * detailW;\n"
+			"float seamFarAvg = 0.24 * (1.0 - detailW);\n"
+			"// 色彩合成：暗炭灰 2.5D 砖体 + 冷灰蓝倒角 + 主色(默认绯红)与白热芯缝隙\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.04, 0.04, 0.04));\n"
+			"float3 hotCoreCol = lerp(baseCol, float3(1.0, 0.88, 0.82), 0.78);\n"
+			"float3 tileFaceCol = lerp(float3(0.06, 0.075, 0.11), float3(0.18, 0.22, 0.30), saturate(zWave * 0.60 * tiltLight + innerChamfer * 0.75));\n"
+			"float3 tileCol = lerp(float3(0.015, 0.018, 0.024), tileFaceCol, bevel);\n"
+			"float baseLine = 1.0 - smoothstep(0.0, max(0.042, hDeriv * 2.0), h);\n"
+			"float topLine = (1.0 - smoothstep(max(0.004, hDeriv * 0.6), max(0.018, hDeriv * 2.0), abs(h - 0.985))) * 0.72;\n"
+			"float3 seamRGB = baseCol * (seamGlow * 1.15 + seamFarAvg) + hotCoreCol * seamCore * 1.85;\n"
+			"float3 surfaceRGB = (tileCol * (0.65 + bg * 0.65) + seamRGB * (0.95 + innerChamfer * 0.45)) * vertFade;\n"
+			"surfaceRGB += lerp(baseCol, hotCoreCol, 0.65) * (baseLine * 1.25 + topLine * 0.68);\n"
+			"float tileAlpha = lerp(0.18, 0.90, bg) * lerp(0.86, 1.0, mortar) * vertFade;\n"
+			"float alpha = saturate(tileAlpha + (seamCore * 0.88 + seamGlow * 0.42 + seamFarAvg * 0.35) * vertFade + baseLine * 0.78 + topLine * 0.52);\n"
+			"float3 beamAccentCol = baseCol;\n"
+		);
+		return BuildRichMultiTonePolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_CubeMatrix"), Code, 1.22f, 0.90f, 1.15f, 0.88f, 1.0f, 0.46f, 1.60f, 40.0f);
+	}
+
+	/**
+	 * 11.7) 围墙示例 9 — 双色温蜂窝装甲电弧墙（M_RVD_PolygonWall_DualHexArmor，复刻 Pin 822399581976229340）：
+	 * - 多帧实测动态：六边形装甲网格及暖金/冷钢蓝面光簇保持静态锚定，多条局部 2~4 边折线电弧沿 120° 蜂窝晶轴平滑匀速滑行；
+	 * - 上部暖琥珀金（#FF8C2B -> #FFE4B8），下部电光青/钴蓝（#18EEFF -> #C4FFFF），中部过渡暗带；
+	 * - 方案 A 默认熏黑半透（bg=0.44）+ 顶部柔和消散 + 拐角光柱自动对齐主色。
+	 */
+	static bool BuildPolygonWallDualHexArmorMaterial(const FString& AssetName)
+	{
+		const FString Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float sc = clamp(ScaleUV, 0.25, 8.0);\n"
+			"float bg = saturate(BackgroundFill);\n"
+			"float spd = ScanSpeed;\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
+			"float vertFade = lerp(1.0, pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.25, 4.0) * 0.52), 0.68) * (1.0 - smoothstep(0.92, 1.0, h) * 0.35);\n"
+			"float2 p = float2(UV.x * 4.2, h * 3.0) * sc;\n"
+			"float pd = max(fwidth(p.x), fwidth(p.y));\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.48, pd);\n"
+			"float2 r = float2(1.0, 1.7320508);\n"
+			"float2 halfR = r * 0.5;\n"
+			"float2 a = fmod(abs(p), r) - halfR;\n"
+			"float2 b = fmod(abs(p - halfR), r) - halfR;\n"
+			"float2 gv = (dot(a, a) < dot(b, b)) ? a : b;\n"
+			"float2 hexId = floor((p - gv) * 2.0 + 0.5);\n"
+			"float2 ag = abs(gv);\n"
+			"float hexEdgeDist = 0.5 - max(dot(ag, normalize(r)), ag.x);\n"
+			"float hexRim = (1.0 - smoothstep(0.015, 0.068, hexEdgeDist)) * detailW;\n"
+			"float hexGroove = 1.0 - smoothstep(0.008, 0.038, hexEdgeDist);\n"
+			"float hexBevel = smoothstep(0.035, 0.14, hexEdgeDist);\n"
+			"// 固定锚定的暖金(上右)/冷钢蓝(下左)六边形面光集群\n"
+			"float warmZone = smoothstep(0.46, 0.72, h);\n"
+			"float coolZone = 1.0 - smoothstep(0.32, 0.58, h);\n"
+			"float clusterU = sin(UV.x * 2.2 + 0.6) * 0.5 + 0.5;\n"
+			"float warmCluster = smoothstep(0.38, 0.85, clusterU) * warmZone;\n"
+			"float coolCluster = smoothstep(0.35, 0.85, 1.0 - clusterU) * coolZone;\n"
+			"float hexTone = frac(sin(dot(hexId, float2(127.1, 311.7))) * 43758.5453);\n"
+			"// 沿 120° 蜂窝晶轴平滑匀速滑行的局部电弧折线\n"
+			"float ang = atan2(gv.y, gv.x) + 3.1415926;\n"
+			"float edgeIdx = floor(ang / 1.0471975);\n"
+			"float edgeSeed = frac(sin(dot(hexId + float2(edgeIdx * 3.1, edgeIdx * 7.3), float2(41.7, 97.3))) * 43758.5453);\n"
+			"float arcWave1 = sin(p.x * 1.15 - p.y * 0.68 - Time * spd * 1.05 + edgeSeed * 2.2);\n"
+			"float arcWave2 = sin(p.x * 0.78 + p.y * 1.32 + Time * spd * 0.88 - edgeSeed * 1.8);\n"
+			"float arcSelect = step(0.48, edgeSeed) * saturate(smoothstep(0.55, 0.96, arcWave1) + smoothstep(0.62, 0.98, arcWave2));\n"
+			"float arcCore = hexRim * arcSelect;\n"
+			"float arcGlow = exp(-hexEdgeDist * 13.0) * arcSelect * detailW;\n"
+			"float3 warmArc = float3(1.0, 0.56, 0.16);\n"
+			"float3 warmHot = float3(1.0, 0.91, 0.74);\n"
+			"float3 coolArc = lerp(float3(0.05, 0.88, 1.0), float3(0.14, 0.48, 1.0), hexTone);\n"
+			"float3 coolHot = float3(0.76, 0.98, 1.0);\n"
+			"float tintMix = saturate(max(BaseColor.r, max(BaseColor.g, BaseColor.b)));\n"
+			"float warmRatio = saturate(warmZone / max(warmZone + coolZone, 0.001));\n"
+			"float3 arcColor = lerp(coolArc, warmArc, warmRatio) * lerp(0.55, 1.05, tintMix);\n"
+			"float3 arcHot = lerp(coolHot, warmHot, warmRatio);\n"
+			"float3 darkPlate = float3(0.035, 0.044, 0.062) * lerp(0.75, 1.25, hexTone * hexBevel);\n"
+			"float3 litCluster = float3(0.86, 0.66, 0.50) * warmCluster * (0.28 + hexTone * 0.25) + float3(0.24, 0.36, 0.52) * coolCluster * (0.34 + hexTone * 0.24);\n"
+			"float baseLine = 1.0 - smoothstep(0.0, max(0.042, hDeriv * 2.0), h);\n"
+			"float topLine = (1.0 - smoothstep(max(0.004, hDeriv * 0.6), max(0.018, hDeriv * 2.0), abs(h - 0.985))) * 0.70;\n"
+			"float3 surfaceRGB = (darkPlate * (0.68 + bg * 0.62) + litCluster + arcColor * (arcGlow * 1.15 + hexRim * 0.14) + arcHot * arcCore * 1.65) * vertFade;\n"
+			"float farAvg = (1.0 - detailW) * 0.26 * vertFade;\n"
+			"surfaceRGB += arcColor * farAvg + lerp(coolArc, warmArc, 0.35) * (baseLine * 1.15 + topLine * 0.65);\n"
+			"float plateAlpha = lerp(0.18, 0.88, bg) * lerp(0.85, 1.0, hexGroove) * vertFade;\n"
+			"float alpha = saturate(plateAlpha + (arcCore * 0.86 + arcGlow * 0.44 + warmCluster * 0.16 + coolCluster * 0.16) * vertFade + farAvg * 0.38 + baseLine * 0.78 + topLine * 0.50);\n"
+			"float3 beamAccentCol = lerp(coolArc, warmArc, smoothstep(0.35, 0.75, h));\n"
+		);
+		return BuildRichMultiTonePolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_DualHexArmor"), Code, 1.24f, 0.90f, 1.15f, 0.82f, 1.0f, 0.44f, 1.55f, 40.0f);
+	}
+
+	/**
+	 * 11.8) 围墙示例 10 — 多层磨砂黑玻数据总线墙（M_RVD_PolygonWall_FrostedDataBus，复刻 Pin 581879214384157399）：
+	 * - 3 层景深合成：① 底层宽柔虚焦光轨；② 100% 静态的阶梯磨砂暗黑玻璃块（带极细冷光描边并柔化遮挡底层）；
+	 *   ③ 表层高速驰骋的 0°/90° 细数据总线彗星流 + 亮白圆形领航/终端节点；
+	 * - 上部偏暖琥珀橙（#FF8F38），中下部偏锐利冰蓝（#78C8FF -> #F2FAFF）。
+	 */
+	static bool BuildPolygonWallFrostedDataBusMaterial(const FString& AssetName)
+	{
+		const FString Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float sc = clamp(ScaleUV, 0.25, 8.0);\n"
+			"float bg = saturate(BackgroundFill);\n"
+			"float spd = ScanSpeed;\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
+			"float vertFade = lerp(1.0, pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.25, 4.0) * 0.52), 0.68) * (1.0 - smoothstep(0.92, 1.0, h) * 0.35);\n"
+			"float2 p = float2(UV.x * 3.8, h * 2.6) * sc;\n"
+			"float pd = max(fwidth(p.x), fwidth(p.y));\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.46, pd);\n"
+			"// Layer 1: 背景宽柔虚焦正交光轨\n"
+			"float bgU = abs(frac(p.x * 0.85) - 0.5);\n"
+			"float bgV = abs(frac(p.y * 0.85) - 0.5);\n"
+			"float bgSoftLine = max(exp(-bgU * 8.0), exp(-bgV * 8.0)) * (0.45 + 0.55 * sin(p.y * 2.0 - Time * spd * 1.1 + p.x));\n"
+			"float warmZone = smoothstep(0.45, 0.72, h + 0.14 * sin(UV.x * 2.6));\n"
+			"float3 amberCol = float3(1.0, 0.56, 0.20);\n"
+			"float3 amberHot = float3(1.0, 0.93, 0.80);\n"
+			"float3 iceCol = float3(0.42, 0.78, 1.0);\n"
+			"float3 iceHot = float3(0.92, 0.98, 1.0);\n"
+			"float3 layer1RGB = lerp(iceCol, amberCol, warmZone) * bgSoftLine * 0.45;\n"
+			"// Layer 2: 静态阶梯磨砂暗黑玻璃块\n"
+			"float2 bCell = floor(p * 0.68 + float2(0.3, 0.15));\n"
+			"float2 bLocal = frac(p * 0.68 + float2(0.3, 0.15));\n"
+			"float bRnd = frac(sin(dot(bCell, float2(127.1, 311.7))) * 43758.5453);\n"
+			"float2 bSize = float2(0.36 + 0.12 * bRnd, 0.34 + 0.14 * frac(bRnd * 3.7));\n"
+			"float2 bd = abs(bLocal - 0.5) - bSize;\n"
+			"float panelMask = step(0.38, bRnd) * (1.0 - smoothstep(-0.02, 0.02, max(bd.x, bd.y)));\n"
+			"float panelRim = step(0.38, bRnd) * (1.0 - smoothstep(0.0, 0.032, abs(max(bd.x, bd.y)))) * detailW;\n"
+			"float3 glassCol = float3(0.065, 0.088, 0.122);\n"
+			"float3 baseAfterGlass = lerp(layer1RGB, glassCol * 0.78 + layer1RGB * 0.22 + float3(0.32, 0.48, 0.68) * panelRim * 0.42, panelMask * 0.85);\n"
+			"// Layer 3: 高速细数据总线彗星流 + 圆形领航/终端节点\n"
+			"float laneX = floor(p.x * 2.0 + 0.5);\n"
+			"float laneDX = abs(p.x * 2.0 - laneX);\n"
+			"float laneRndX = frac(sin(laneX * 83.1 + 9.4) * 43758.5453);\n"
+			"float laneActiveX = step(0.34, laneRndX);\n"
+			"float laneCoordX = p.y * 0.46 + Time * spd * (0.95 + laneRndX * 0.85) * ((laneRndX > 0.5) ? 1.0 : -1.0) + laneRndX * 5.0;\n"
+			"float busHeadX = frac(laneCoordX);\n"
+			"float cometX = pow(max(busHeadX, 0.001), 7.5) * laneActiveX;\n"
+			"float traceX = (1.0 - smoothstep(0.014, 0.046, laneDX)) * (0.14 * laneActiveX + cometX * 1.45) * detailW;\n"
+			"float dHeadX = (frac(laneCoordX + 0.04) - 0.04) * 3.8;\n"
+			"float dotX = (1.0 - smoothstep(0.045, 0.095, length(float2(laneDX, dHeadX)))) * laneActiveX * detailW;\n"
+			"float laneY = floor(p.y * 1.6 + 0.5);\n"
+			"float laneDY = abs(p.y * 1.6 - laneY);\n"
+			"float laneRndY = frac(sin(laneY * 59.7 + 21.3) * 43758.5453);\n"
+			"float laneActiveY = step(0.45, laneRndY);\n"
+			"float laneCoordY = p.x * 0.40 - Time * spd * (1.05 + laneRndY * 0.80) * ((laneRndY > 0.5) ? 1.0 : -1.0) + laneRndY * 7.0;\n"
+			"float busHeadY = frac(laneCoordY);\n"
+			"float cometY = pow(max(busHeadY, 0.001), 8.0) * laneActiveY;\n"
+			"float traceY = (1.0 - smoothstep(0.014, 0.046, laneDY)) * (0.10 * laneActiveY + cometY * 1.35) * detailW;\n"
+			"float dHeadY = (frac(laneCoordY + 0.04) - 0.04) * 4.2;\n"
+			"float dotY = (1.0 - smoothstep(0.045, 0.095, length(float2(dHeadY, laneDY)))) * laneActiveY * detailW;\n"
+			"float fgAmberMask = smoothstep(0.42, 0.72, h + 0.12 * sin(laneX * 0.7));\n"
+			"float3 fgCol = lerp(iceCol, amberCol, fgAmberMask);\n"
+			"float3 fgHot = lerp(iceHot, amberHot, fgAmberMask);\n"
+			"float traceSum = saturate(traceX + traceY);\n"
+			"float nodeSum = saturate(dotX + dotY);\n"
+			"float baseLine = 1.0 - smoothstep(0.0, max(0.042, hDeriv * 2.0), h);\n"
+			"float topLine = (1.0 - smoothstep(max(0.004, hDeriv * 0.6), max(0.018, hDeriv * 2.0), abs(h - 0.985))) * 0.70;\n"
+			"float3 darkSub = float3(0.032, 0.040, 0.054) * (0.65 + bg * 0.55);\n"
+			"float3 surfaceRGB = (darkSub + baseAfterGlass + fgCol * traceSum * 0.95 + fgHot * (traceSum * 0.45 + nodeSum * 1.85)) * vertFade;\n"
+			"surfaceRGB += lerp(iceCol, amberCol, 0.25) * (baseLine * 1.15 + topLine * 0.65);\n"
+			"float alpha = saturate((lerp(0.18, 0.88, bg) + panelMask * 0.18 + traceSum * 0.72 + nodeSum * 0.88 + bgSoftLine * 0.16) * vertFade + baseLine * 0.76 + topLine * 0.50);\n"
+			"float3 beamAccentCol = lerp(iceCol, amberCol, smoothstep(0.40, 0.72, h));\n"
+		);
+		return BuildRichMultiTonePolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_FrostedDataBus"), Code, 1.24f, 0.90f, 1.15f, 0.90f, 1.0f, 0.42f, 1.55f, 40.0f);
+	}
+
+	/**
+	 * 11.9) 围墙示例 11 — 碎裂多边形裂隙脉冲墙（M_RVD_PolygonWall_VoronoiFracture，复刻 Pin 455004368624590563）：
+	 * - 100% 静态精确 Voronoi 不规则玄武岩碎块 + 周期爆发的径向裂隙冲击波；
+	 * - 忠实还原循环周期变色：电光钴蓝(#1488FF) -> 炽烈绯红(#FF220A) -> 熔岩琥珀橙(#FF7014)。
+	 */
+	static bool BuildPolygonWallVoronoiFractureMaterial(const FString& AssetName)
+	{
+		const FString Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float sc = clamp(ScaleUV, 0.25, 8.0);\n"
+			"float bg = saturate(BackgroundFill);\n"
+			"float spd = ScanSpeed;\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
+			"float vertFade = lerp(1.0, pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.25, 4.0) * 0.50), 0.66) * (1.0 - smoothstep(0.92, 1.0, h) * 0.35);\n"
+			"float2 p = float2(UV.x * 3.8, h * 2.8) * sc;\n"
+			"float pd = max(fwidth(p.x), fwidth(p.y));\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.46, pd);\n"
+			"float2 n = floor(p);\n"
+			"float2 f = frac(p);\n"
+			"float2 mg = float2(0.0, 0.0);\n"
+			"float2 mr = float2(0.0, 0.0);\n"
+			"float md = 8.0;\n"
+			"float bestRnd = 0.0;\n"
+			"for (int j = -1; j <= 1; ++j)\n"
+			"{\n"
+			"    for (int i = -1; i <= 1; ++i)\n"
+			"    {\n"
+			"        float2 g = float2(float(i), float(j));\n"
+			"        float2 cid = n + g;\n"
+			"        float2 o = float2(frac(sin(dot(cid, float2(127.1, 311.7))) * 43758.5453), frac(sin(dot(cid, float2(269.5, 183.3))) * 43758.5453));\n"
+			"        o = 0.14 + 0.72 * o;\n"
+			"        float2 r = g + o - f;\n"
+			"        float d = dot(r, r);\n"
+			"        if (d < md) { md = d; mr = r; mg = g; bestRnd = o.x; }\n"
+			"    }\n"
+			"}\n"
+			"float edgeDist = 8.0;\n"
+			"for (int j2 = -1; j2 <= 1; ++j2)\n"
+			"{\n"
+			"    for (int i2 = -1; i2 <= 1; ++i2)\n"
+			"    {\n"
+			"        float2 g = mg + float2(float(i2), float(j2));\n"
+			"        float2 cid = n + g;\n"
+			"        float2 o = float2(frac(sin(dot(cid, float2(127.1, 311.7))) * 43758.5453), frac(sin(dot(cid, float2(269.5, 183.3))) * 43758.5453));\n"
+			"        o = 0.14 + 0.72 * o;\n"
+			"        float2 r = g + o - f;\n"
+			"        if (dot(mr - r, mr - r) > 0.0001)\n"
+			"        {\n"
+			"            edgeDist = min(edgeDist, dot(0.5 * (mr + r), normalize(r - mr)));\n"
+			"        }\n"
+			"    }\n"
+			"}\n"
+			"float crackCore = (1.0 - smoothstep(0.010, 0.052, edgeDist)) * detailW;\n"
+			"float crackGlow = exp(-edgeDist * 10.5) * detailW;\n"
+			"float crackGroove = 1.0 - smoothstep(0.008, 0.036, edgeDist);\n"
+			"float2 epicUV = frac(float2(UV.x * 0.52, h * 0.92)) - float2(0.50, 0.52);\n"
+			"float distEpic = length(epicUV * float2(1.45, 1.0));\n"
+			"float waveCycle = frac(Time * spd * 0.24);\n"
+			"float waveRadius = waveCycle * 1.15;\n"
+			"float shockRing = exp(-abs(distEpic - waveRadius) * 6.5) * (1.0 - smoothstep(0.75, 1.0, waveCycle));\n"
+			"float centerSpark = exp(-distEpic * 4.8) * (1.0 - smoothstep(0.05, 0.45, waveCycle));\n"
+			"float branchBias = 0.35 + 0.65 * smoothstep(0.25, 0.78, bestRnd + 0.28 * sin(atan2(epicUV.y, epicUV.x) * 3.0));\n"
+			"float activeEnergy = saturate(shockRing * 1.35 * branchBias + centerSpark * 1.25 + 0.16 * (1.0 - smoothstep(0.0, 0.55, distEpic)));\n"
+			"float cPhase = frac(Time * spd * 0.085);\n"
+			"float3 blueC = float3(0.08, 0.54, 1.0);\n"
+			"float3 redC = float3(1.0, 0.14, 0.05);\n"
+			"float3 orangeC = float3(1.0, 0.44, 0.08);\n"
+			"float3 crackCol = (cPhase < 0.333) ? lerp(blueC, redC, smoothstep(0.18, 0.333, cPhase)) : ((cPhase < 0.667) ? lerp(redC, orangeC, smoothstep(0.50, 0.667, cPhase)) : lerp(orangeC, blueC, smoothstep(0.84, 1.0, cPhase)));\n"
+			"float3 crackHot = lerp(crackCol, float3(1.0, 0.94, 0.86), 0.72);\n"
+			"float facetTone = 0.62 + 0.52 * bestRnd + 0.18 * dot(mr, float2(0.7, 0.7));\n"
+			"float3 shardCol = float3(0.075, 0.078, 0.095) * facetTone * lerp(0.70, 1.25, smoothstep(0.02, 0.12, edgeDist));\n"
+			"float3 shardBody = lerp(float3(0.015, 0.016, 0.020), shardCol, smoothstep(0.015, 0.05, edgeDist));\n"
+			"float baseLine = 1.0 - smoothstep(0.0, max(0.042, hDeriv * 2.0), h);\n"
+			"float topLine = (1.0 - smoothstep(max(0.004, hDeriv * 0.6), max(0.018, hDeriv * 2.0), abs(h - 0.985))) * 0.68;\n"
+			"float3 surfaceRGB = (shardBody * (0.68 + bg * 0.62) + crackCol * crackGlow * activeEnergy * 1.15 + crackHot * crackCore * activeEnergy * 2.05) * vertFade;\n"
+			"float farAvg = (1.0 - detailW) * activeEnergy * 0.30 * vertFade;\n"
+			"surfaceRGB += crackCol * farAvg + lerp(crackCol, crackHot, 0.62) * (baseLine * 1.20 + topLine * 0.65);\n"
+			"float plateAlpha = lerp(0.20, 0.90, bg) * lerp(0.84, 1.0, crackGroove) * vertFade;\n"
+			"float alpha = saturate(plateAlpha + (crackCore * activeEnergy * 0.92 + crackGlow * activeEnergy * 0.45) * vertFade + farAvg * 0.42 + baseLine * 0.78 + topLine * 0.50);\n"
+			"float3 beamAccentCol = crackCol;\n"
+		);
+		return BuildRichMultiTonePolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_VoronoiFracture"), Code, 1.26f, 0.90f, 1.10f, 0.90f, 1.0f, 0.46f, 1.60f, 40.0f);
+	}
+
+	/**
+	 * 11.10) 围墙示例 12 — 赛博 PCB 电路主板墙（M_RVD_PolygonWall_CyberPCB，复刻 Pin 1001347298401651725）：
+	 * - 无文字可任意长度无缝平铺：暗靛枪灰方片 IC 芯片岛 + 紫色硅芯 + 四周金色 QFP 针脚梳；
+	 * - 外围 45° 折角多股并行蓝色电路走线 + 圆形过孔焊盘（Via Dots）；
+	 * - 缓慢飘移的 3 股宽柔区域照明波掠过静态电路板，在午夜蓝 -> 电光宝蓝 -> 冰青白高光之间呼吸切换。
+	 */
+	static bool BuildPolygonWallCyberPCBMaterial(const FString& AssetName)
+	{
+		const FString Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float sc = clamp(ScaleUV, 0.25, 8.0);\n"
+			"float bg = saturate(BackgroundFill);\n"
+			"float spd = ScanSpeed;\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
+			"float vertFade = lerp(1.0, pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.25, 4.0) * 0.52), 0.68) * (1.0 - smoothstep(0.92, 1.0, h) * 0.35);\n"
+			"float2 mp = float2(UV.x * 1.65, h * 1.25) * sc;\n"
+			"float pd = max(fwidth(mp.x), fwidth(mp.y));\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.46, pd);\n"
+			"float2 mid = floor(mp);\n"
+			"float2 mf = frac(mp) - 0.5;\n"
+			"float2 amf = abs(mf);\n"
+			"float boxMax = max(amf.x, amf.y);\n"
+			"float chipBody = 1.0 - smoothstep(0.155, 0.170, boxMax);\n"
+			"float chipInner = 1.0 - smoothstep(0.095, 0.110, boxMax);\n"
+			"float chipRim = 1.0 - smoothstep(0.005, 0.016, abs(boxMax - 0.155));\n"
+			"float pinBand = smoothstep(0.152, 0.162, boxMax) * (1.0 - smoothstep(0.195, 0.205, boxMax));\n"
+			"float pinComb = max(step(0.45, frac(mf.x * 24.0)) * step(amf.x, 0.145), step(0.45, frac(mf.y * 24.0)) * step(amf.y, 0.145));\n"
+			"float goldPins = pinBand * pinComb * detailW;\n"
+			"// 纤细精致的 45° 多股 PCB 走线束（留出深邃午夜蓝基板负空间）\n"
+			"float2 rp = float2(mf.x + mf.y, mf.x - mf.y) * 0.7071068;\n"
+			"float laneIdX = floor(mf.x * 8.0 + 0.5);\n"
+			"float laneIdY = floor(mf.y * 8.0 + 0.5);\n"
+			"float laneMaskX = step(0.32, frac(sin(dot(mid + float2(laneIdX * 1.7, 3.1), float2(71.3, 19.7))) * 43758.5453));\n"
+			"float laneMaskY = step(0.38, frac(sin(dot(mid + float2(5.3, laneIdY * 1.9), float2(37.1, 89.3))) * 43758.5453));\n"
+			"float orthoX = (1.0 - smoothstep(0.025, 0.075, abs(mf.x * 8.0 - laneIdX))) * laneMaskX;\n"
+			"float orthoY = (1.0 - smoothstep(0.025, 0.075, abs(mf.y * 8.0 - laneIdY))) * laneMaskY;\n"
+			"float diagId = floor(rp.x * 7.0 + 0.5);\n"
+			"float diagMask = step(0.45, frac(sin(dot(mid + float2(diagId * 2.3, 7.1), float2(53.7, 41.9))) * 43758.5453));\n"
+			"float diagZone = step(0.20, amf.x) * step(0.20, amf.y);\n"
+			"float diagTrace = (1.0 - smoothstep(0.025, 0.075, abs(rp.x * 7.0 - diagId))) * diagMask * diagZone;\n"
+			"float traceMask = saturate(max(max(orthoX, orthoY), diagTrace)) * (1.0 - chipBody) * detailW;\n"
+			"float traceGlow = saturate(max(exp(-abs(mf.x * 8.0 - laneIdX) * 8.5) * laneMaskX, exp(-abs(mf.y * 8.0 - laneIdY) * 8.5) * laneMaskY)) * (1.0 - chipBody) * detailW;\n"
+			"float2 viaCellId = floor(mf * 4.0);\n"
+			"float viaActive = step(0.56, frac(sin(dot(mid + viaCellId, float2(91.7, 47.3))) * 43758.5453));\n"
+			"float2 viaCell = frac(mf * 4.0) - 0.5;\n"
+			"float viaDist = length(viaCell);\n"
+			"float viaRing = (1.0 - smoothstep(0.035, 0.095, abs(viaDist - 0.14))) * (1.0 - chipBody) * step(0.21, boxMax) * viaActive * detailW;\n"
+			"// 多帧实测：3 股缓慢漂移的宽柔区域照明波掠过深邃午夜蓝电路板\n"
+			"float w1 = 0.5 + 0.5 * sin(UV.x * 2.0 + h * 1.7 - Time * spd * 0.42);\n"
+			"float w2 = 0.5 + 0.5 * sin(UV.x * 1.2 - h * 2.3 + Time * spd * 0.31 + 2.1);\n"
+			"float w3 = 0.5 + 0.5 * sin(UV.x * 2.8 + Time * spd * 0.55 + 4.3);\n"
+			"float energySwell = saturate(0.08 + pow(max(w1 * 0.55 + w2 * 0.45, 0.001), 2.4) * 1.05 + smoothstep(0.80, 1.0, w3) * 0.42);\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.05, 0.16, 0.40));\n"
+			"float3 deepNavy = float3(0.012, 0.028, 0.075);\n"
+			"float3 royalBlue = lerp(float3(0.05, 0.46, 1.0), baseCol, 0.45);\n"
+			"float3 iceHot = float3(0.76, 0.97, 1.0);\n"
+			"float3 goldCol = float3(0.86, 0.72, 0.42);\n"
+			"float3 chipCol = lerp(float3(0.07, 0.09, 0.17), float3(0.20, 0.18, 0.42), chipInner);\n"
+			"float baseLine = 1.0 - smoothstep(0.0, max(0.042, hDeriv * 2.0), h);\n"
+			"float topLine = (1.0 - smoothstep(max(0.004, hDeriv * 0.6), max(0.018, hDeriv * 2.0), abs(h - 0.985))) * 0.65;\n"
+			"float3 pcbTraceRGB = royalBlue * (traceMask * (0.35 + energySwell * 1.15) + traceGlow * energySwell * 0.36 + viaRing * 0.85) + iceHot * (traceMask * pow(max(energySwell, 0.001), 2.0) * 1.15 + viaRing * energySwell * 0.55);\n"
+			"float3 chipRGB = chipCol * chipBody + royalBlue * chipRim * (0.38 + energySwell * 0.72) + goldCol * goldPins * (0.78 + energySwell * 0.48);\n"
+			"float farAvg = (1.0 - detailW) * (0.14 + energySwell * 0.18) * vertFade;\n"
+			"float3 surfaceRGB = (deepNavy * (0.75 + bg * 0.65) + pcbTraceRGB + chipRGB) * vertFade + royalBlue * farAvg;\n"
+			"surfaceRGB += lerp(royalBlue, iceHot, 0.55) * (baseLine * 1.08 + topLine * 0.62);\n"
+			"float alpha = saturate((lerp(0.20, 0.90, bg) + chipBody * 0.28 + goldPins * 0.42 + traceMask * (0.34 + energySwell * 0.52) + viaRing * 0.42) * vertFade + farAvg * 0.35 + baseLine * 0.74 + topLine * 0.48);\n"
+			"float3 beamAccentCol = lerp(royalBlue, iceHot, 0.25);\n"
+		);
+		return BuildRichMultiTonePolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_CyberPCB"), Code, 1.26f, 0.90f, 1.15f, 0.85f, 1.0f, 0.46f, 1.58f, 40.0f);
+	}
+
+	/**
 	 * 12) 条带示例 2 — 激光双轨核心流光材质（M_RVD_RibbonFlow_LaserPulse）：
 	 * 中央高亮能量核心激光束 + 双侧精密护轨线 + 沿线滑行能量脉冲节点 + fwidth 防远景闪烁。
 	 */
@@ -2451,6 +2923,36 @@ namespace RVDMatBuilderInternal
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CityBoundary.M_RVD_PolygonWall_CityBoundary"),
 			FLinearColor(0.10f, 0.78f, 1.0f, 0.92f), 1.35f, 0.90f, 1.15f, 1.0f);
 
+		AddPreset(TEXT("Wall_KineticCubeMatrix"), TEXT("动态立方体电路矩阵墙(复刻)"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,立方体,方砖,矩阵,绯红,电路缝,折角,立体,cube,matrix,kinetic,crimson"),
+			TEXT("熏黑半透 2.5D 起伏方砖矩阵 + 0°/90° 游走绯红 L/U 折角蛇形光脉，支持 BackgroundFill 切为暗黑实体装甲墙"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CubeMatrix.M_RVD_PolygonWall_CubeMatrix"),
+			FLinearColor(1.0f, 0.14f, 0.18f, 0.90f), 1.22f, 0.90f, 0.88f, 1.0f);
+
+		AddPreset(TEXT("Wall_DualToneHexArmor"), TEXT("双色温蜂窝装甲电弧墙(复刻)"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,双色温,蜂窝装甲,电弧,暖金,冷青,六边形,装甲,dualhex,armor,arc,gold,cyan"),
+			TEXT("静态尖顶六边形装甲 + 暖香槟金/冷钢蓝固定面光簇 + 沿 120° 缝隙平滑滑行的局部电弧折线"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_DualHexArmor.M_RVD_PolygonWall_DualHexArmor"),
+			FLinearColor(0.18f, 0.84f, 1.0f, 0.90f), 1.24f, 0.90f, 0.82f, 1.0f);
+
+		AddPreset(TEXT("Wall_FrostedDataBus"), TEXT("多层磨砂黑玻数据总线墙(复刻)"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,磨砂,黑玻,玻璃,数据总线,景深,彗星,节点,frosted,databus,glass,parallax"),
+			TEXT("3 层景深合成：背景虚焦光轨 + 静态阶梯磨砂暗玻璃块 + 表层高速琥珀/冰蓝正交彗星总线与白亮端节点"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FrostedDataBus.M_RVD_PolygonWall_FrostedDataBus"),
+			FLinearColor(0.45f, 0.80f, 1.0f, 0.90f), 1.24f, 0.90f, 0.90f, 1.0f);
+
+		AddPreset(TEXT("Wall_VoronoiFracture"), TEXT("碎裂多边形裂隙脉冲墙(复刻)"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,碎裂,裂隙,熔岩,冲击波,多边形碎块,变色,voronoi,fracture,crack,lava,shockwave"),
+			TEXT("精确 Voronoi 不规则玄武岩碎块 + 径向裂隙冲击波 + 电光钴蓝/炽烈绯红/熔岩琥珀橙周期变色"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_VoronoiFracture.M_RVD_PolygonWall_VoronoiFracture"),
+			FLinearColor(1.0f, 0.24f, 0.08f, 0.90f), 1.26f, 0.90f, 0.90f, 1.0f);
+
+		AddPreset(TEXT("Wall_CyberPCBTrace"), TEXT("赛博PCB电路主板墙(复刻)"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,PCB,主板,电路板,芯片,金针脚,走线,过孔,呼吸,pcb,circuit,motherboard,chip,via"),
+			TEXT("无文字无缝平铺 45° 多股 PCB 电路走线 + 圆形过孔 + 金针脚 IC 芯片岛 + 慢速呼吸光晕波"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CyberPCB.M_RVD_PolygonWall_CyberPCB"),
+			FLinearColor(0.14f, 0.62f, 1.0f, 0.90f), 1.26f, 0.90f, 0.85f, 1.0f);
+
 		// ---- POI 类 (1) ----
 		AddPreset(TEXT("POI_RadarPulse"), TEXT("POI地面脉冲雷达圆环"), ERVDMaterialCategory::POI,
 			TEXT("POI,点位,锚点,脉冲,波纹,雷达,poi,pulse,ring,wave,marker"),
@@ -2486,7 +2988,7 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 {
 	using namespace RVDMatBuilderInternal;
 
-	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 开始构建 RuntimeVectorDrawing 插件内置 27 套材质资产与 38 行关键字预设 DataTable..."));
+	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 开始构建 RuntimeVectorDrawing 插件内置 32 套材质资产与 43 行关键字预设 DataTable..."));
 
 	int32 SavedCount = 0;
 	auto RunStep = [&SavedCount](const bool bOk) -> bool
@@ -2525,6 +3027,11 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 	bAllOk &= RunStep(BuildPolygonWallFogDotMatrixMaterial(TEXT("M_RVD_PolygonWall_FogDotMatrix")));
 	bAllOk &= RunStep(BuildPolygonWallEnergyCurtainMaterial(TEXT("M_RVD_PolygonWall_EnergyCurtain")));
 	bAllOk &= RunStep(BuildPolygonWallCityBoundaryMaterial(TEXT("M_RVD_PolygonWall_CityBoundary")));
+	bAllOk &= RunStep(BuildPolygonWallCubeMatrixMaterial(TEXT("M_RVD_PolygonWall_CubeMatrix")));
+	bAllOk &= RunStep(BuildPolygonWallDualHexArmorMaterial(TEXT("M_RVD_PolygonWall_DualHexArmor")));
+	bAllOk &= RunStep(BuildPolygonWallFrostedDataBusMaterial(TEXT("M_RVD_PolygonWall_FrostedDataBus")));
+	bAllOk &= RunStep(BuildPolygonWallVoronoiFractureMaterial(TEXT("M_RVD_PolygonWall_VoronoiFracture")));
+	bAllOk &= RunStep(BuildPolygonWallCyberPCBMaterial(TEXT("M_RVD_PolygonWall_CyberPCB")));
 	bAllOk &= RunStep(BuildPOIPulseRingMaterial(TEXT("M_RVD_POIPulseRing")));
 	bAllOk &= BuildMaterialPresetsDataTable();
 
@@ -2535,7 +3042,7 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 
 	if (!bAllOk)
 	{
-		UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 部分内置材质或预设表构建失败（材质成功 %d/27）！"), SavedCount);
+		UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 部分内置材质或预设表构建失败（材质成功 %d/32）！"), SavedCount);
 		return false;
 	}
 

@@ -216,12 +216,28 @@ bool URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(
 		break;
 
 	case ERVDMaterialCategory::Wall:
+	{
+		const FString WallMatStr = Preset.Material.ToSoftObjectPath().ToString();
+		ERVDPolygonWallStyle ResolvedWallStyle = ERVDPolygonWallStyle::HologramScan;
+		if (WallMatStr.Contains(TEXT("CubeMatrix"))) { ResolvedWallStyle = ERVDPolygonWallStyle::KineticCubeMatrix; }
+		else if (WallMatStr.Contains(TEXT("DualHexArmor"))) { ResolvedWallStyle = ERVDPolygonWallStyle::DualToneHexArmor; }
+		else if (WallMatStr.Contains(TEXT("FrostedDataBus"))) { ResolvedWallStyle = ERVDPolygonWallStyle::FrostedDataBus; }
+		else if (WallMatStr.Contains(TEXT("VoronoiFracture"))) { ResolvedWallStyle = ERVDPolygonWallStyle::VoronoiFracture; }
+		else if (WallMatStr.Contains(TEXT("CyberPCB"))) { ResolvedWallStyle = ERVDPolygonWallStyle::CyberPCBTrace; }
+		else if (WallMatStr.Contains(TEXT("CityBoundary"))) { ResolvedWallStyle = ERVDPolygonWallStyle::SmartCityBoundary; }
+		else if (WallMatStr.Contains(TEXT("HexShield"))) { ResolvedWallStyle = ERVDPolygonWallStyle::HexEnergyShield; }
+		else if (WallMatStr.Contains(TEXT("HazardStripe"))) { ResolvedWallStyle = ERVDPolygonWallStyle::HazardStripe; }
+		else if (WallMatStr.Contains(TEXT("CrossGrid"))) { ResolvedWallStyle = ERVDPolygonWallStyle::DualLayerCrossGrid; }
+		else if (WallMatStr.Contains(TEXT("FogDotMatrix"))) { ResolvedWallStyle = ERVDPolygonWallStyle::FogDotMatrix; }
+		else if (WallMatStr.Contains(TEXT("EnergyCurtain"))) { ResolvedWallStyle = ERVDPolygonWallStyle::EnergyCurtain; }
+
 		if (TargetActor->ShapeType == ERVDPrimitiveType::CircleEllipse)
 		{
 			if (TargetActor->CircleStyle.WallHeightCm < 20.0f)
 			{
 				TargetActor->CircleStyle.WallHeightCm = 240.0f;
 			}
+			TargetActor->CircleStyle.WallStyle = ResolvedWallStyle;
 			TargetActor->CircleStyle.WallMaterial = Preset.Material;
 			if (bApplyRecommendedParams)
 			{
@@ -237,6 +253,7 @@ bool URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(
 			{
 				TargetActor->PolygonStyle.WallHeightCm = 240.0f;
 			}
+			TargetActor->PolygonStyle.WallStyle = ResolvedWallStyle;
 			TargetActor->PolygonStyle.WallMaterial = Preset.Material;
 			if (bApplyRecommendedParams)
 			{
@@ -246,6 +263,7 @@ bool URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(
 			}
 		}
 		break;
+	}
 
 	case ERVDMaterialCategory::POI:
 	default:

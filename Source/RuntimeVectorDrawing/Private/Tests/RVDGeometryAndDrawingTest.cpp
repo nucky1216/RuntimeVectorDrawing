@@ -476,7 +476,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 {
-	const TCHAR* ExpectedPaths[27] = {
+	const TCHAR* ExpectedPaths[32] = {
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_LaserPulse.M_RVD_RibbonFlow_LaserPulse"),
@@ -503,6 +503,11 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix.M_RVD_PolygonWall_FogDotMatrix"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CityBoundary.M_RVD_PolygonWall_CityBoundary"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CubeMatrix.M_RVD_PolygonWall_CubeMatrix"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_DualHexArmor.M_RVD_PolygonWall_DualHexArmor"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FrostedDataBus.M_RVD_PolygonWall_FrostedDataBus"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_VoronoiFracture.M_RVD_PolygonWall_VoronoiFracture"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CyberPCB.M_RVD_PolygonWall_CyberPCB"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing")
 	};
 
@@ -578,10 +583,10 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 	UDataTable* PresetTable = URVDMaterialPresetLibrary::GetDefaultMaterialPresetTable();
 	if (TestNotNull(TEXT("内置材质预设表 DT_RVD_MaterialPresets 必须存在且可加载"), PresetTable))
 	{
-		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 38 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
-			PresetTable->GetRowMap().Num() >= 38);
+		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 43 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
+			PresetTable->GetRowMap().Num() >= 43);
 
-		const TCHAR* SearchTerms[17] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("频谱"), TEXT("霓虹"), TEXT("彗星"), TEXT("拐点"), TEXT("点划线"), TEXT("圆环"), TEXT("小箭头"), TEXT("空心"), TEXT("遮挡"), TEXT("枕木"), TEXT("赛博"), TEXT("全息数据") };
+		const TCHAR* SearchTerms[22] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("频谱"), TEXT("霓虹"), TEXT("彗星"), TEXT("拐点"), TEXT("点划线"), TEXT("圆环"), TEXT("小箭头"), TEXT("空心"), TEXT("遮挡"), TEXT("枕木"), TEXT("赛博"), TEXT("全息数据"), TEXT("立方体"), TEXT("双色温"), TEXT("磨砂"), TEXT("碎裂"), TEXT("电路板") };
 		for (const TCHAR* Term : SearchTerms)
 		{
 			TArray<FRVDMaterialPresetRow> Matches;
@@ -626,15 +631,20 @@ bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
 				ShapeActor->LastTriangleCount > 0 && ShapeActor->LastVertexCount > 0 && ShapeActor->LastLengthOrPerimeterMeters > 0.1f);
 		}
 
-		// 验证 7 套多边形围墙示例材质风格均可无报错切换并产出有效围墙+顶盖段
-		const ERVDPolygonWallStyle AllWallStyles[7] = {
+		// 验证 12 套多边形围墙示例材质风格均可无报错切换并产出有效围墙+顶盖段
+		const ERVDPolygonWallStyle AllWallStyles[12] = {
 			ERVDPolygonWallStyle::HologramScan,
 			ERVDPolygonWallStyle::HexEnergyShield,
 			ERVDPolygonWallStyle::HazardStripe,
 			ERVDPolygonWallStyle::DualLayerCrossGrid,
 			ERVDPolygonWallStyle::FogDotMatrix,
 			ERVDPolygonWallStyle::EnergyCurtain,
-			ERVDPolygonWallStyle::SmartCityBoundary
+			ERVDPolygonWallStyle::SmartCityBoundary,
+			ERVDPolygonWallStyle::KineticCubeMatrix,
+			ERVDPolygonWallStyle::DualToneHexArmor,
+			ERVDPolygonWallStyle::FrostedDataBus,
+			ERVDPolygonWallStyle::VoronoiFracture,
+			ERVDPolygonWallStyle::CyberPCBTrace
 		};
 		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap);
 		for (const ERVDPolygonWallStyle WallStyle : AllWallStyles)
@@ -1525,6 +1535,50 @@ bool FRVDKilometerScaleWallFP16SafeTest::RunTest(const FString& Parameters)
 			}
 		}
 		TestTrue(TEXT("圆形围墙全部 UV1 必须有限且 <= 25000cm（杜绝 99999.0f FP16 溢出成 +Inf）"), bCircleUV1Safe);
+	}
+
+	// 3) 验证 5 款新增围墙风格的 JSON wallStyle 别名解析（确认 DualHexArmor 不误命中 HexEnergyShield）
+	{
+		UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false, FName(TEXT("RVDNewWallsJsonWorld")));
+		if (TestNotNull(TEXT("应成功创建围墙 JSON 测试 World"), TestWorld))
+		{
+			FWorldContext& WorldContext = GEngine->CreateNewWorldContext(EWorldType::Game);
+			WorldContext.SetCurrentWorld(TestWorld);
+
+			struct FWallCase { const TCHAR* Alias; ERVDPolygonWallStyle Expected; };
+			const FWallCase Cases[5] = {
+				{ TEXT("CubeMatrix"), ERVDPolygonWallStyle::KineticCubeMatrix },
+				{ TEXT("DualHexArmor"), ERVDPolygonWallStyle::DualToneHexArmor },
+				{ TEXT("FrostedDataBus"), ERVDPolygonWallStyle::FrostedDataBus },
+				{ TEXT("VoronoiFracture"), ERVDPolygonWallStyle::VoronoiFracture },
+				{ TEXT("CyberPCB"), ERVDPolygonWallStyle::CyberPCBTrace }
+			};
+
+			URVDDrawingSubsystem* Sub = TestWorld->GetSubsystem<URVDDrawingSubsystem>();
+			for (const FWallCase& C : Cases)
+			{
+				const FString Json = FString::Printf(
+					TEXT("{\"type\":\"polygon\",\"points\":[[0,0,0],[800,0,0],[800,600,0],[0,600,0]],\"style\":{\"wallHeightCm\":240,\"wallStyle\":\"%s\"}}"),
+					C.Alias);
+				FGuid ItemId;
+				FString Err;
+				TestTrue(FString::Printf(TEXT("JSON 围墙别名 [%s] 应生成成功 (Err=%s)"), C.Alias, *Err),
+					URVDJsonBlueprintLibrary::SpawnFromJsonString(TestWorld, Json, ItemId, Err) && ItemId.IsValid());
+				FRVDDrawnItemRecord Rec;
+				if (Sub && Sub->GetDrawnItemRecord(ItemId, Rec))
+				{
+					if (ARVDVectorShapeActor* Actor = Cast<ARVDVectorShapeActor>(Rec.SpawnedActor.Get()))
+					{
+						TestEqual(FString::Printf(TEXT("JSON 别名 [%s] 应精准映射枚举"), C.Alias),
+							static_cast<int32>(Actor->PolygonStyle.WallStyle), static_cast<int32>(C.Expected));
+					}
+				}
+			}
+
+			if (Sub) { Sub->ClearAllDrawnItems(); }
+			TestWorld->DestroyWorld(false);
+			GEngine->DestroyWorldContext(TestWorld);
+		}
 	}
 
 	return true;

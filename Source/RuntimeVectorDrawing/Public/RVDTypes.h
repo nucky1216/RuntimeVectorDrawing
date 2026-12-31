@@ -223,7 +223,17 @@ enum class ERVDPolygonWallStyle : uint8
 	/** 垂直能量光柱幕帘（参考 MapBorder M_Border_Anim_C，高密度纵向流光幕帘 + 接地辉光） */
 	EnergyCurtain       = 5 UMETA(DisplayName = "垂直能量光柱幕帘"),
 	/** 智慧城市光针频谱边界（参考图 1:1 复刻：高能白青霓虹底边 + 随机跳动音乐频谱像素方块幕 + 清晰腰部上沿细线 + 刺破上沿的拐角垂直光针与柔光柱） */
-	SmartCityBoundary   = 6 UMETA(DisplayName = "智慧城市光针频谱边界(复刻)")
+	SmartCityBoundary   = 6 UMETA(DisplayName = "智慧城市光针频谱边界(复刻)"),
+	/** 动态立方体电路矩阵墙（熏黑半透 2.5D 起伏方砖 + 0°/90° 游走绯红 L/U 折角光脉） */
+	KineticCubeMatrix   = 7 UMETA(DisplayName = "动态立方体电路矩阵(复刻)"),
+	/** 双色温蜂窝装甲电弧墙（静态尖顶六边形装甲 + 暖金/冷青分区面光 + 120° 缝隙滑行电弧） */
+	DualToneHexArmor    = 8 UMETA(DisplayName = "双色温蜂窝装甲电弧(复刻)"),
+	/** 多层磨砂黑玻数据总线墙（背景虚焦光轨 + 静态阶梯磨砂暗玻璃块 + 表层高速彗星总线与端节点） */
+	FrostedDataBus      = 9 UMETA(DisplayName = "多层磨砂黑玻数据总线(复刻)"),
+	/** 碎裂多边形裂隙脉冲墙（精确 Voronoi 玄武岩碎块 + 径向裂隙冲击波 + 电蓝→绯红→炽橙周期变色） */
+	VoronoiFracture     = 10 UMETA(DisplayName = "碎裂多边形裂隙脉冲(复刻)"),
+	/** 赛博 PCB 电路主板墙（无文字可平铺 45° 多股走线 + 金针脚 IC 芯片岛 + 慢速呼吸光晕波） */
+	CyberPCBTrace       = 11 UMETA(DisplayName = "赛博PCB电路主板墙(复刻)")
 };
 
 /** 区域地面填充内置示例材质风格（适用于多边形面与圆形/椭圆区域） */

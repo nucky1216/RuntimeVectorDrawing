@@ -2,7 +2,7 @@
 
 `RuntimeVectorDrawing` 是一个**零业务耦合、可跨项目直接移植**的 Unreal Engine 5.3 运行时与编辑期 3D 矢量标绘插件。
 
-插件内置五大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线（15 套 PathTracer & 科幻概念图级程序化材质：流光/虚线/圆点/穿墙/激光/警示/霓虹电弧/彗星脉冲/拐点信标/战术点划/空心符号阵/纤细小箭头/空心双边燕尾/单 Pass 遮挡自动变色虚线/横向刻度枕木带端标/赛博绯红蜂窝数据流/轨道全息数据流光幕；并支持立式垂直飘带、3D 表面爬墙贴合、多停点彩虹渐变与多段异材质）**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形（含纯墙面材质拐角光柱与智慧城市光针频谱边界复刻）**、**圆形/椭圆形/空心环 3D 雷达围栏区域**，同时提供**27 套零贴图依赖抗闪烁程序化材质 + 关键字索引 `DataTable`（38 条预设）**、**通用 3D 路径裁剪/限长/采样工具库（`URVDPathUtilityLibrary`）**、**编辑器 StaticMesh 一键烘焙器（`URVDStaticMeshBaker`）**、**按当前图元类型自动显隐参数的 Details 面板**、**零入侵运行时鼠标绘制与独立编辑器调试台**，以及**零第三方依赖的 UE 原生 JSON + 可选反射桥接接口**。
+插件内置五大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线（15 套 PathTracer & 科幻概念图级程序化材质）**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形（含 12 套程序化光幕、千米级 FP16 安全 `UV1` 拐角光柱、智慧城市光针频谱边界与 5 套动图复刻多色温熏黑半透围墙）**、**圆形/椭圆形/空心环 3D 雷达围栏区域**，同时提供**32 套零贴图依赖抗闪烁程序化材质 + 关键字索引 `DataTable`（43 条预设）**、**通用 3D 路径裁剪/限长/采样工具库（`URVDPathUtilityLibrary`）**、**编辑器 StaticMesh 一键烘焙器（`URVDStaticMeshBaker`）**、**按当前图元类型自动显隐参数的 Details 面板**、**零入侵运行时鼠标绘制与独立编辑器调试台**，以及**零第三方依赖的 UE 原生 JSON + 可选反射桥接接口**。
 
 > **完整接口与 JSON 协议示例文档**：请查阅 [Docs/API与JSON接口示例手册.md](Docs/API与JSON接口示例手册.md)（包含全部 5 类图元 JSON Schema、新增高级路径特性 JSON 示例、C++ 原生 `FJsonObject` 零拷贝重载、蓝图连线及第三方 JSON 插件 1 行桥接示范）。
 
@@ -17,6 +17,12 @@
 ![15 套条带线全家族对比总览](Docs/Images/overview_pathtracer_ribbon_styles.jpg)
 
 > 3 排 × 5 列完整覆盖 **直尖角 / 45° 斜切角（`CornerArcSegments=1`）/ 圆角**、**起止端柔滑渐隐（`EndFadeRatio`）**、**`UV1.y` 纯材质拐点圆环信标**、**彗星脉冲巡航**、**战术点划线 `— · — ·`**、**空心符号阵列（`○ / ◇ / □ / ●`）**、**纤细箭头阵列（`→ / »`）**、**空心双边 + 燕尾箭头**、**单 Pass 深度遮挡自动变色虚线**、**横向刻度/×/+/铁道枕木 + 纯着色器起止端标**，以及 **1:1 概念图复刻：赛博绯红蜂窝裂变数据流 & 轨道全息立式数据流光幕**。
+
+### 12 套 3D 围墙光幕全家族对比总览（含 5 套动图复刻熏黑半透围墙）
+
+![12 套 3D 围墙光幕全家族对比总览](Docs/Images/overview_all_12_wall_styles.jpg)
+
+> 2 排 × 6 列完整展示全部 **12 套零贴图 3D 围墙材质**：经典 7 套（全息扫描 / 蜂窝能量盾 / 斜向警示 / 双层网格 / 柔雾波点 / 垂直幕帘 / 智慧城市光针频谱边界）+ 新增 5 套动图复刻多色温熏黑半透围墙（**动态立方体电路矩阵 / 双色温蜂窝装甲电弧 / 多层磨砂黑玻数据总线 / 碎裂多边形裂隙脉冲 / 赛博 PCB 电路主板墙**）。所有围墙均支持千米级城市电子围栏 `UV1` FP16 安全拐角光柱与 `WallBackgroundFill` 一键切换半透 ↔ 实体装甲。
 
 ### 高级路径几何特性专场（多段异材质 · 5 停点彩虹 · 立式飘带 · 3D 爬墙贴合）
 
@@ -244,9 +250,9 @@ void SpawnViaNativeJson(const UObject* WorldContext)
 
 ---
 
-## 4. 27 套内置程序化材质图鉴与关键字预设表（DataTable）
+## 4. 32 套内置程序化材质图鉴与关键字预设表（DataTable）
 
-插件在 `/RuntimeVectorDrawing/Materials/` 下内置 **27 套零外部贴图依赖的程序化发光材质**（全系采用 `BLEND_Translucent + MSM_Unlit + MTP_AfterDOF` 隔离 Lumen 间接光反馈闪烁，并完整进入 TAA 抗锯齿管线 + `fwidth` 远景低通防频闪），并在 **`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`** 中提供 **38 行中英文关键字索引预设**：
+插件在 `/RuntimeVectorDrawing/Materials/` 下内置 **32 套零外部贴图依赖的程序化发光材质**（全系采用 `BLEND_Translucent + MSM_Unlit + MTP_AfterDOF` 隔离 Lumen 间接光反馈闪烁，并完整进入 TAA 抗锯齿管线 + `fwidth` 远景低通防频闪），并在 **`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`** 中提供 **43 行中英文关键字索引预设**：
 
 | 分类 | 实机效果预览 | 内置材质资产 | 代表 `PresetKey` | 典型检索关键词 |
 | :--- | :---: | :--- | :--- | :--- |
@@ -276,9 +282,14 @@ void SpawnViaNativeJson(const UObject* WorldContext)
 | **3D围墙** | <img src="Docs/Images/mat_13_wall_fog_dot_matrix.jpg" width="240" alt="M_RVD_PolygonWall_FogDotMatrix" /> | `M_RVD_PolygonWall_FogDotMatrix` | `Wall_FogDotMatrix` | 柔雾、波点、点阵、洁净、都市、fog、dots |
 | **3D围墙** | <img src="Docs/Images/mat_14_wall_energy_curtain.jpg" width="240" alt="M_RVD_PolygonWall_EnergyCurtain" /> | `M_RVD_PolygonWall_EnergyCurtain` | `Wall_EnergyCurtain` | 光柱、幕帘、光雨、垂直、curtain、beam |
 | **3D围墙** | <img src="Docs/Images/mat_15_wall_city_boundary.jpg" width="240" alt="M_RVD_PolygonWall_CityBoundary" /> | `M_RVD_PolygonWall_CityBoundary` | `Wall_SmartCityBoundary` | 智慧城市、边界、光针、光柱、频谱、像素、方块、跳动、city、spire、spectrum、eq |
+| **3D围墙** | <img src="Docs/Images/mat_28_wall_cube_matrix.jpg" width="240" alt="M_RVD_PolygonWall_CubeMatrix" /> | `M_RVD_PolygonWall_CubeMatrix` | `Wall_KineticCubeMatrix` | 立方体、方砖、矩阵、绯红、电路缝、折角、cube、matrix、kinetic |
+| **3D围墙** | <img src="Docs/Images/mat_29_wall_dual_hex_armor.jpg" width="240" alt="M_RVD_PolygonWall_DualHexArmor" /> | `M_RVD_PolygonWall_DualHexArmor` | `Wall_DualToneHexArmor` | 双色温、蜂窝装甲、电弧、暖金、冷青、dualhex、armor、arc |
+| **3D围墙** | <img src="Docs/Images/mat_30_wall_frosted_data_bus.jpg" width="240" alt="M_RVD_PolygonWall_FrostedDataBus" /> | `M_RVD_PolygonWall_FrostedDataBus` | `Wall_FrostedDataBus` | 磨砂、黑玻、玻璃、数据总线、景深、彗星、frosted、databus |
+| **3D围墙** | <img src="Docs/Images/mat_31_wall_voronoi_fracture.jpg" width="240" alt="M_RVD_PolygonWall_VoronoiFracture" /> | `M_RVD_PolygonWall_VoronoiFracture` | `Wall_VoronoiFracture` | 碎裂、裂隙、熔岩、冲击波、多边形碎块、voronoi、fracture |
+| **3D围墙** | <img src="Docs/Images/mat_32_wall_cyber_pcb.jpg" width="240" alt="M_RVD_PolygonWall_CyberPCB" /> | `M_RVD_PolygonWall_CyberPCB` | `Wall_CyberPCBTrace` | PCB、主板、电路板、芯片、金针脚、过孔、pcb、circuit |
 | **POI** | <img src="Docs/Images/mat_16_poi_pulse_ring.jpg" width="240" alt="M_RVD_POIPulseRing" /> | `M_RVD_POIPulseRing` | `POI_RadarPulse` | POI、点位、锚点、脉冲、波纹、雷达 |
 
-### 一键重新烘焙全部 27 套材质与 38 行预设 DataTable
+### 一键重新烘焙全部 32 套材质与 43 行预设 DataTable
 在编辑器调试台点击 **“重烘焙27材质+预设表”**，或执行命令行：
 ```powershell
 & "<UE_5.3_DIR>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectPath>.uproject" -run=RVDMaterialAssetsBuilder -unattended -nop4 -nosplash -NullRHI

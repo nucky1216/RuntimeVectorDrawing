@@ -270,7 +270,7 @@
 | `fillColor` | color | 半透蓝 | 底面填充色 |
 | `wallHeightCm` / `wallHeight` | number | `0` | 垂直拉伸 3D 围墙高度（`>1cm` 自动拉伸外环与孔洞围墙） |
 | `topCap` / `generateTopCap` | bool | `false` | 围墙顶部是否封闭盖板形成完整 3D 多边形柱体 |
-| `wallStyle` | string | `"HologramScan"` / `"HexEnergyShield"` / `"HazardStripe"` / `"DualLayerCrossGrid"` / `"FogDotMatrix"` / `"EnergyCurtain"` / `"SmartCityBoundary"` | 内置 **7 套**围墙光幕风格（均支持在真实转角处纯材质渲染墙角光柱；`SmartCityBoundary` 为 1:1 智慧城市光针频谱边界复刻，表面内置随机增长回落跳动的音乐频谱像素方块矩阵；亦支持中文关键字如 `"蜂窝"`、`"斜纹"`、`"智慧城市"`、`"光针"`、`"频谱"`） |
+| `wallStyle` | string | `"HologramScan"` / `"HexEnergyShield"` / `"HazardStripe"` / `"DualLayerCrossGrid"` / `"FogDotMatrix"` / `"EnergyCurtain"` / `"SmartCityBoundary"` / `"CubeMatrix"` / `"DualHexArmor"` / `"FrostedDataBus"` / `"VoronoiFracture"` / `"CyberPCB"` | 内置 **12 套**围墙光幕风格（均支持千米级 FP16 安全 `UV1` 纯材质墙角光柱；后 5 套为熏黑半透多色温动图复刻系列，支持中文别名如 `"立方体"`、`"双色温"`、`"磨砂"`、`"碎裂"`、`"电路板"`） |
 | `wallColor` | color | 科技青蓝 | 围墙光幕主色 |
 | `wallGradientPower` / `wallScanSpeed` / `wallPatternScale` / `wallBackgroundFill` | number | `1.8` / `0.55` / `1.0` / `0.35` | 围墙垂直渐隐幂次、动效/频谱跳动速度（`SmartCityBoundary` 设 `0` 冻结、默认 `1.15` 随机跳动）、纹样/频谱列密度缩放、底雾填充强度 |
 | `cornerBeams` / `enableCornerBeams` | bool | `true` | 是否在多边形墙面真实转角处以**纯材质 `UV1` 距离通道**表现竖向尖针光束与外溢柔光（零额外几何体，且不在线/点/圆形上出现） |

@@ -94,6 +94,16 @@ namespace RVDPrimCompInternal
 			return ERVDBuiltInMaterialSlot::PolygonWallEnergyCurtain;
 		case ERVDPolygonWallStyle::SmartCityBoundary:
 			return ERVDBuiltInMaterialSlot::PolygonWallCityBoundary;
+		case ERVDPolygonWallStyle::KineticCubeMatrix:
+			return ERVDBuiltInMaterialSlot::PolygonWallCubeMatrix;
+		case ERVDPolygonWallStyle::DualToneHexArmor:
+			return ERVDBuiltInMaterialSlot::PolygonWallDualHexArmor;
+		case ERVDPolygonWallStyle::FrostedDataBus:
+			return ERVDBuiltInMaterialSlot::PolygonWallFrostedDataBus;
+		case ERVDPolygonWallStyle::VoronoiFracture:
+			return ERVDBuiltInMaterialSlot::PolygonWallVoronoiFracture;
+		case ERVDPolygonWallStyle::CyberPCBTrace:
+			return ERVDBuiltInMaterialSlot::PolygonWallCyberPCB;
 		case ERVDPolygonWallStyle::HologramScan:
 		default:
 			return ERVDBuiltInMaterialSlot::PolygonWall;
@@ -168,6 +178,16 @@ namespace RVDPrimCompInternal
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain");
 		case ERVDBuiltInMaterialSlot::PolygonWallCityBoundary:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CityBoundary.M_RVD_PolygonWall_CityBoundary");
+		case ERVDBuiltInMaterialSlot::PolygonWallCubeMatrix:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CubeMatrix.M_RVD_PolygonWall_CubeMatrix");
+		case ERVDBuiltInMaterialSlot::PolygonWallDualHexArmor:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_DualHexArmor.M_RVD_PolygonWall_DualHexArmor");
+		case ERVDBuiltInMaterialSlot::PolygonWallFrostedDataBus:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FrostedDataBus.M_RVD_PolygonWall_FrostedDataBus");
+		case ERVDBuiltInMaterialSlot::PolygonWallVoronoiFracture:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_VoronoiFracture.M_RVD_PolygonWall_VoronoiFracture");
+		case ERVDBuiltInMaterialSlot::PolygonWallCyberPCB:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CyberPCB.M_RVD_PolygonWall_CyberPCB");
 		case ERVDBuiltInMaterialSlot::POIPulseRing:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing");
 		default:

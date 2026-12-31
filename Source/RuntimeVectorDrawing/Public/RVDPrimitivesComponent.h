@@ -42,6 +42,11 @@ enum class ERVDBuiltInMaterialSlot : uint8
 	PolygonWallFogDotMatrix,
 	PolygonWallEnergyCurtain,
 	PolygonWallCityBoundary,
+	PolygonWallCubeMatrix,
+	PolygonWallDualHexArmor,
+	PolygonWallFrostedDataBus,
+	PolygonWallVoronoiFracture,
+	PolygonWallCyberPCB,
 	POIPulseRing
 };
 
