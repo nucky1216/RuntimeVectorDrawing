@@ -12,7 +12,7 @@ class URVDVectorMeshComponent;
 class USplineComponent;
 
 /**
- * 通用矢量图形容器 Actor（支持无折叠条带线、3D 管道线、无自交多边形面、圆形/椭圆形区域四态无缝切换，并可选顶点竖向光束）：
+ * 通用矢量图形容器 Actor（支持无折叠条带线、3D 管道线、无自交多边形面及带墙角光柱围墙、圆形/椭圆形区域四态无缝切换）：
  * - Details 面板严格按当前 ShapeType 与子开关动态显示/隐藏参数，零无关干扰项；
  * - 支持通过内置/自定义材质预设 DataTable 关键字一键检索并套用材质与配色。
  */
@@ -52,10 +52,6 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "圆形/椭圆区域样式", EditCondition = "ShapeType == ERVDPrimitiveType::CircleEllipse", EditConditionHides))
 	FRVDCircleStyle CircleStyle;
-
-	/** 顶点/拐点竖向全息光束配置（适用于全部形态，关闭时所有子参数自动隐藏） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "顶点竖向光束样式"))
-	FRVDVertexBeamStyle VertexBeamStyle;
 
 	/** 材质预设 DataTable（留空自动使用内置 /RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|MaterialPreset", meta = (DisplayName = "材质预设表(留空用内置表)"))
@@ -129,7 +125,6 @@ protected:
 #endif
 
 private:
-	void CollectVertexBeamAnchorWorldPoints(const TArray<FVector>& ControlWorldPoints, TArray<FVector>& OutAnchors) const;
 	void RefreshDiagnosticsFromMeshComponent(bool bBuildResult);
 #if WITH_EDITOR
 	void BindEditorMeshPropertyDelegate();

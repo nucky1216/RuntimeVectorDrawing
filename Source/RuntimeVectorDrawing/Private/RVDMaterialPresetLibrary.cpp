@@ -209,18 +209,6 @@ bool URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(
 		}
 		break;
 
-	case ERVDMaterialCategory::VertexBeam:
-		TargetActor->VertexBeamStyle.bEnableVertexBeams = true;
-		TargetActor->VertexBeamStyle.CustomBeamMaterial = Preset.Material;
-		if (bApplyRecommendedParams)
-		{
-			TargetActor->VertexBeamStyle.BeamColor = Preset.RecommendedColor;
-			TargetActor->VertexBeamStyle.EmissiveStrength = Preset.RecommendedEmissiveStrength;
-			TargetActor->VertexBeamStyle.Opacity = Preset.RecommendedOpacity;
-			TargetActor->VertexBeamStyle.AnimSpeed = Preset.RecommendedAnimSpeed;
-		}
-		break;
-
 	case ERVDMaterialCategory::POI:
 	default:
 		return false;

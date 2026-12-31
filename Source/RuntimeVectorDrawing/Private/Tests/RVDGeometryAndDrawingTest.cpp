@@ -490,7 +490,7 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CrossGrid.M_RVD_PolygonWall_CrossGrid"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix.M_RVD_PolygonWall_FogDotMatrix"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain"),
-		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_VertexBeam.M_RVD_VertexBeam"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CityBoundary.M_RVD_PolygonWall_CityBoundary"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing")
 	};
 
@@ -516,16 +516,13 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 				float DefaultGradPow = -1.0f;
 				float DefaultScaleUV = -1.0f;
 				float DefaultBgFill = -1.0f;
+				float DefaultBeamStr = -1.0f;
+				float DefaultBeamW = -1.0f;
 				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 GradientPower 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GradientPower")), DefaultGradPow));
 				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 ScaleUV 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("ScaleUV")), DefaultScaleUV));
 				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 BackgroundFill 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BackgroundFill")), DefaultBgFill));
-			}
-			if (FCString::Strstr(Path, TEXT("M_RVD_VertexBeam")) != nullptr)
-			{
-				TestTrue(TEXT("顶点光束材质应启用 TwoSided"), static_cast<bool>(Mat->TwoSided));
-				float Val = -1.0f;
-				TestTrue(TEXT("顶点光束材质应暴露 GradientPower 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GradientPower")), Val));
-				TestTrue(TEXT("顶点光束材质应暴露 AnimSpeed 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("AnimSpeed")), Val));
+				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 CornerBeamStrength 参数以在墙角呈现纯材质光柱"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("CornerBeamStrength")), DefaultBeamStr));
+				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 CornerBeamWidthCm 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("CornerBeamWidthCm")), DefaultBeamW));
 			}
 			if (FCString::Strstr(Path, TEXT("RadarSweep")) != nullptr)
 			{
@@ -547,7 +544,7 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 20 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
 			PresetTable->GetRowMap().Num() >= 20);
 
-		const TCHAR* SearchTerms[5] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光束"), TEXT("螺旋") };
+		const TCHAR* SearchTerms[6] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("螺旋") };
 		for (const TCHAR* Term : SearchTerms)
 		{
 			TArray<FRVDMaterialPresetRow> Matches;
@@ -592,30 +589,29 @@ bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
 				ShapeActor->LastTriangleCount > 0 && ShapeActor->LastVertexCount > 0 && ShapeActor->LastLengthOrPerimeterMeters > 0.1f);
 		}
 
-		// 验证 6 套多边形围墙示例材质风格均可无报错切换并产出有效围墙+顶盖段
-		const ERVDPolygonWallStyle AllWallStyles[6] = {
+		// 验证 7 套多边形围墙示例材质风格均可无报错切换并产出有效围墙+顶盖段
+		const ERVDPolygonWallStyle AllWallStyles[7] = {
 			ERVDPolygonWallStyle::HologramScan,
 			ERVDPolygonWallStyle::HexEnergyShield,
 			ERVDPolygonWallStyle::HazardStripe,
 			ERVDPolygonWallStyle::DualLayerCrossGrid,
 			ERVDPolygonWallStyle::FogDotMatrix,
-			ERVDPolygonWallStyle::EnergyCurtain
+			ERVDPolygonWallStyle::EnergyCurtain,
+			ERVDPolygonWallStyle::SmartCityBoundary
 		};
 		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap);
-		ShapeActor->VertexBeamStyle.bEnableVertexBeams = false;
 		for (const ERVDPolygonWallStyle WallStyle : AllWallStyles)
 		{
 			ShapeActor->PolygonStyle.WallStyle = WallStyle;
+			ShapeActor->PolygonStyle.bEnableCornerBeams = true;
 			TestTrue(FString::Printf(TEXT("围墙示例材质风格 %d 重建应成功"), static_cast<int32>(WallStyle)), ShapeActor->RebuildShape());
-			TestEqual(FString::Printf(TEXT("无光束时带底面+边框+围墙+顶盖活跃段数应为 4 (风格 %d)"), static_cast<int32>(WallStyle)),
+			TestEqual(FString::Printf(TEXT("带底面+边框+围墙(纯材质光柱)+顶盖时活跃段数应严格为 4 (绝不生成额外光束圆柱段, 风格 %d)"), static_cast<int32>(WallStyle)),
 				ShapeActor->LastActiveSectionCount, 4);
 		}
 
-		// 开启顶点光束 + 底座脉冲环，活跃段数应升至 6（4 + 光束柱 + 底座环）
-		ShapeActor->VertexBeamStyle.bEnableVertexBeams = true;
-		ShapeActor->VertexBeamStyle.bShowBaseRing = true;
-		TestTrue(TEXT("启用顶点光束后重建应成功"), ShapeActor->RebuildShape());
-		TestEqual(TEXT("启用顶点光束+底座环后活跃段数应为 6"), ShapeActor->LastActiveSectionCount, 6);
+		// 验证条带线预设只有 1 个主网格段，不产生任何实体顶点光束段
+		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::RightAngle90);
+		TestEqual(TEXT("条带线预设活跃段数必须严格为 1（绝不在条带顶点实例化光柱）"), ShapeActor->LastActiveSectionCount, 1);
 
 		// 按关键字从 DataTable 换肤验证
 		TestTrue(TEXT("按关键字 '蜂窝' 换肤应成功"), URVDMaterialPresetLibrary::ApplyMaterialPresetByKeywordToShapeActor(ShapeActor, TEXT("蜂窝")));
@@ -769,11 +765,11 @@ bool FRVDRibbonCornerUVUniformFlowTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FRVDCircleEllipseAndVertexBeamsTest,
-	"RuntimeVectorDrawing.Geometry.CircleEllipseRingWallAndVertexBeams",
+	FRVDCircleEllipseAndWallCornerBeamUV1Test,
+	"RuntimeVectorDrawing.Geometry.CircleEllipseRingAndPolygonWallCornerBeamUV1",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FRVDCircleEllipseAndVertexBeamsTest::RunTest(const FString& Parameters)
+bool FRVDCircleEllipseAndWallCornerBeamUV1Test::RunTest(const FString& Parameters)
 {
 	using namespace RVDTestHelpers;
 
@@ -857,24 +853,64 @@ bool FRVDCircleEllipseAndVertexBeamsTest::RunTest(const FString& Parameters)
 		TestTrue(TEXT("环形椭圆顶盖 Z 应抬升至 ~206cm"), FMath::Abs(TopCapMesh.Vertices[0].Z - 206.0) < 1.0);
 	}
 
-	// 3. 批量顶点竖向光束 + 底座脉冲环
+	// 3. 验证多边形墙体 UV1 精确编码真实拐角距离（共线点不归零，且圆形墙体 UV1 为大值不触发拐角光柱）
 	{
-		const TArray<FVector> Anchors = {
-			FVector(0, 0, 0), FVector(600, 0, 0), FVector(600, 600, 0), FVector(0, 600, 0)
+		// 在矩形底边 (0,0)->(1000,0) 中间故意插入共线点 (500,0)
+		const TArray<FVector> RectWithCollinearMid = {
+			FVector(0, 0, 0),
+			FVector(500, 0, 0),
+			FVector(1000, 0, 0),
+			FVector(1000, 600, 0),
+			FVector(0, 600, 0)
 		};
-		FRVDVertexBeamStyle BeamStyle;
-		BeamStyle.bEnableVertexBeams = true;
-		BeamStyle.BeamHeightCm = 400.0f;
-		BeamStyle.BeamRadiusCm = 22.0f;
-		BeamStyle.BeamRadialSegments = 12;
-		BeamStyle.bShowBaseRing = true;
+		FRVDPolygonStyle PolyStyle;
+		PolyStyle.WallHeightCm = 240.0f;
+		PolyStyle.bEnableCornerBeams = true;
 
-		FRVDMeshData PillarMesh, BaseRingMesh;
-		TestTrue(TEXT("4 顶点合批竖向光束应构建成功"),
-			FRVDGeometryBuilder::BuildVertexBeamsMesh(Anchors, BeamStyle, PillarMesh, &BaseRingMesh));
-		TestEqual(TEXT("竖向光束全部三角面必须朝外(0内翻)"), CountInwardTris(PillarMesh), 0);
-		TestEqual(TEXT("4 个顶点底座脉冲环顶点数应等于 4*4=16"), BaseRingMesh.Vertices.Num(), 16);
-		TestEqual(TEXT("4 个顶点底座脉冲环三角面数应等于 4*2=8"), BaseRingMesh.GetTriangleCount(), 8);
+		FRVDMeshData FillMesh, WallMesh;
+		TestTrue(TEXT("含共线中点的矩形围墙构建应成功"),
+			FRVDGeometryBuilder::BuildPolygonMesh(RectWithCollinearMid, PolyStyle, FillMesh, nullptr, &WallMesh, nullptr));
+		TestEqual(TEXT("多边形围墙 UV1 顶点数必须与顶点总数一致"), WallMesh.UV1.Num(), WallMesh.Vertices.Num());
+
+		int32 CornerZeroVerts = 0;
+		bool bCollinearMidClean = true;
+		for (int32 i = 0; i < WallMesh.Vertices.Num(); ++i)
+		{
+			const FVector& V = WallMesh.Vertices[i];
+			const float MinCornerDist = FMath::Min(WallMesh.UV1[i].X, WallMesh.UV1[i].Y);
+			if (MinCornerDist < 0.5f)
+			{
+				++CornerZeroVerts;
+			}
+			// 共线中点 (500, 0, *) 距两端真实拐角均为 500cm，绝不得归零误出光柱！
+			if (FMath::Abs(V.X - 500.0) < 2.0 && FMath::Abs(V.Y) < 2.0)
+			{
+				if (MinCornerDist < 450.0f)
+				{
+					bCollinearMidClean = false;
+				}
+			}
+		}
+		TestTrue(FString::Printf(TEXT("矩形 4 个真实拐角处应出现精准归零的 UV1 顶点 (实际=%d)"), CornerZeroVerts), CornerZeroVerts >= 16);
+		TestTrue(TEXT("直边中间的共线点 UV1 拐角距离必须保持 ~500cm（绝不误出假光柱）"), bCollinearMidClean);
+
+		// 验证圆形围墙 UV1 全部写入屏蔽大值，绝不触发多边形拐角光柱
+		FRVDCircleStyle CircleStyle;
+		CircleStyle.RadiusXCm = 350.0f;
+		CircleStyle.WallHeightCm = 200.0f;
+		FRVDMeshData CFill, CWall;
+		TestTrue(TEXT("圆形围墙构建应成功"), FRVDGeometryBuilder::BuildCircleEllipseMesh(FVector::ZeroVector, CircleStyle, CFill, nullptr, &CWall, nullptr));
+		TestEqual(TEXT("圆形围墙 UV1 数量必须与顶点一致"), CWall.UV1.Num(), CWall.Vertices.Num());
+		bool bAllCircleNoCorner = true;
+		for (const FVector2D& U : CWall.UV1)
+		{
+			if (FMath::Min(U.X, U.Y) < 10000.0f)
+			{
+				bAllCircleNoCorner = false;
+				break;
+			}
+		}
+		TestTrue(TEXT("圆形平滑曲面围墙 UV1 必须全为大值屏蔽多边形拐角光柱"), bAllCircleNoCorner);
 	}
 
 	return true;
@@ -940,11 +976,10 @@ bool FRVDNativeJsonGenerationTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("5 类示例图元逐一生成后总数应为 5"), Sub->GetDrawnItemCount(), 5);
 
-		// 3) 原地热更新条带控制点、宽度、颜色与光束
+		// 3) 原地热更新条带控制点、宽度与颜色
 		const FString UpdateJson = TEXT("{"
 			"\"points\": [[0,0,0],[1500,0,0],[1500,1500,0]],"
-			"\"style\": {\"widthCm\": 320, \"color\": \"#FF6B35FF\"},"
-			"\"vertexBeams\": {\"enabled\": true, \"heightCm\": 500}"
+			"\"style\": {\"widthCm\": 320, \"color\": \"#FF6B35FF\"}"
 			"}");
 		FString UpdateErr;
 		TestTrue(FString::Printf(TEXT("原地热更新条带应成功 (Err=%s)"), *UpdateErr),
@@ -954,11 +989,11 @@ bool FRVDNativeJsonGenerationTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("更新后的条带长度(%.1fcm)应接近 3000cm"), UpdatedRec.LengthOrPerimeterCm),
 			UpdatedRec.LengthOrPerimeterCm > 2800.0f);
 
-		// 4) 批量生成 3 个图元（覆盖 {"items":[...]} 包装对象格式 + 关键字换肤 + 雷达围墙）
+		// 4) 批量生成 3 个图元（覆盖 {"items":[...]} 包装对象格式 + 关键字换肤 + 多边形墙角光柱 + 雷达围墙）
 		const FString BatchWrappedJson = TEXT("{\"items\":["
 			"{\"type\":\"circle\",\"center\":[2000,0,0],\"style\":{\"radiusCm\":450,\"fillStyle\":\"RadarSweep\",\"wallHeightCm\":200,\"wallStyle\":\"EnergyCurtain\"}},"
-			"{\"type\":\"polygon\",\"points\":[[0,2000,0],[800,2000,0],[800,2800,0],[0,2800,0]],\"materialPreset\":\"蜂窝\",\"style\":{\"wallHeightCm\":240,\"topCap\":true}},"
-			"{\"type\":\"ribbon\",\"points\":[[-500,0,0],[-500,900,0]],\"style\":{\"widthCm\":180,\"patternMode\":\"Dashed\"},\"vertexBeams\":true}"
+			"{\"type\":\"polygon\",\"points\":[[0,2000,0],[800,2000,0],[800,2800,0],[0,2800,0]],\"materialPreset\":\"蜂窝\",\"style\":{\"wallHeightCm\":240,\"topCap\":true,\"cornerBeams\":true,\"cornerBeamStrength\":1.8}},"
+			"{\"type\":\"ribbon\",\"points\":[[-500,0,0],[-500,900,0]],\"style\":{\"widthCm\":180,\"patternMode\":\"Dashed\"}}"
 			"]}");
 		TArray<FGuid> BatchIds;
 		FString BatchErr;
@@ -1070,7 +1105,7 @@ bool FRVDNativeJsonGenerationTest::RunTest(const FString& Parameters)
 
 			InvokeJsonLibParseAndRun(
 				TEXT("ParseObject"),
-				TEXT("{\"type\":\"ellipse\",\"center\":[-600,-600,0],\"radiusXCm\":420,\"radiusYCm\":240,\"wallHeightCm\":180,\"vertexBeams\":true}"),
+				TEXT("{\"type\":\"ellipse\",\"center\":[-600,-600,0],\"radiusXCm\":420,\"radiusYCm\":240,\"wallHeightCm\":180}"),
 				false);
 			InvokeJsonLibParseAndRun(
 				TEXT("ParseList"),

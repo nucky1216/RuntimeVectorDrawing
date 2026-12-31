@@ -132,9 +132,6 @@ TSharedRef<SWidget> URVDRuntimeToolbarWidget::RebuildWidget()
 		BtnThroughWall = MakeButton(TEXT("BtnThroughWall"), TEXT("透视:关"), RVDToolbarColors::BtnAction);
 		BtnThroughWall->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickToggleThroughWall);
 
-		BtnVertexBeams = MakeButton(TEXT("BtnVertexBeams"), TEXT("光束:关"), RVDToolbarColors::BtnAction);
-		BtnVertexBeams->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickToggleVertexBeams);
-
 		// 3. 5 色快捷色板
 		auto MakeSwatch = [this, TopRow](const TCHAR* Name, const FLinearColor& SwatchColor) -> UButton*
 		{
@@ -243,6 +240,9 @@ TSharedRef<SWidget> URVDRuntimeToolbarWidget::RebuildWidget()
 
 		BtnPolygonGroundFill = MakeSubButton(TEXT("BtnPolygonGroundFill"), TEXT("底面:开"), RVDToolbarColors::BtnActive);
 		BtnPolygonGroundFill->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickTogglePolygonGroundFill);
+
+		BtnPolygonCornerBeams = MakeSubButton(TEXT("BtnPolygonCornerBeams"), TEXT("墙角光柱:开"), RVDToolbarColors::BtnActive);
+		BtnPolygonCornerBeams->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickTogglePolygonCornerBeams);
 
 		// 5. 底部实时操作提示与量测状态行
 		UTextBlock* HintTxt = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass(), TEXT("RVDStatusHint"));
@@ -354,16 +354,6 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 		}
 	}
 
-	if (Sub && BtnVertexBeams.IsValid())
-	{
-		const bool bBeamOn = Sub->GetActiveVertexBeamStyle().bEnableVertexBeams;
-		BtnVertexBeams->SetBackgroundColor(bBeamOn ? RVDToolbarColors::BtnActive : RVDToolbarColors::BtnAction);
-		if (UTextBlock* Txt = Cast<UTextBlock>(BtnVertexBeams->GetContent()))
-		{
-			Txt->SetText(FText::FromString(bBeamOn ? TEXT("光束:开") : TEXT("光束:关")));
-		}
-	}
-
 	if (SubStyleRow.IsValid())
 	{
 		const bool bShowRibbonSub = (Mode == ERVDDrawToolMode::Ribbon);
@@ -467,6 +457,21 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 				}
 			}
 		}
+		if (BtnPolygonCornerBeams.IsValid())
+		{
+			// 墙角垂直光柱仅在多边形模式下显示（纯多边形墙面材质表现，不在线/点/圆出现）
+			const bool bShowPolyCornerBeamBtn = (Mode == ERVDDrawToolMode::Polygon);
+			BtnPolygonCornerBeams->SetVisibility(bShowPolyCornerBeamBtn ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+			if (Sub && bShowPolyCornerBeamBtn)
+			{
+				const bool bBeamOn = Sub->GetActivePolygonStyle().WallHeightCm > 1.0f && Sub->GetActivePolygonStyle().bEnableCornerBeams;
+				BtnPolygonCornerBeams->SetBackgroundColor(bBeamOn ? RVDToolbarColors::BtnActive : RVDToolbarColors::BtnAction);
+				if (UTextBlock* Txt = Cast<UTextBlock>(BtnPolygonCornerBeams->GetContent()))
+				{
+					Txt->SetText(FText::FromString(bBeamOn ? TEXT("墙角光柱:开") : TEXT("墙角光柱:关")));
+				}
+			}
+		}
 	}
 
 	if (StatusHintText.IsValid())
@@ -535,10 +540,6 @@ void URVDRuntimeToolbarWidget::ApplyActivePresetColor(const FLinearColor& NewCol
 	Circle.OutlineColor = NewColor;
 	Sub->SetActiveCircleStyle(Circle);
 
-	FRVDVertexBeamStyle Beam = Sub->GetActiveVertexBeamStyle();
-	Beam.BeamColor = NewColor;
-	Sub->SetActiveVertexBeamStyle(Beam);
-
 	FRVDPOIStyle POI = Sub->GetActivePOIStyle();
 	POI.AccentColor = NewColor;
 	Sub->SetActivePOIStyle(POI);
@@ -551,13 +552,17 @@ void URVDRuntimeToolbarWidget::HandleClickModePipe()    { if (URVDDrawingSubsyst
 void URVDRuntimeToolbarWidget::HandleClickModePolygon() { if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get()) { Sub->SetDrawToolMode(ERVDDrawToolMode::Polygon); } }
 void URVDRuntimeToolbarWidget::HandleClickModeCircle()  { if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get()) { Sub->SetDrawToolMode(ERVDDrawToolMode::CircleEllipse); } }
 
-void URVDRuntimeToolbarWidget::HandleClickToggleVertexBeams()
+void URVDRuntimeToolbarWidget::HandleClickTogglePolygonCornerBeams()
 {
 	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
 	{
-		FRVDVertexBeamStyle Beam = Sub->GetActiveVertexBeamStyle();
-		Beam.bEnableVertexBeams = !Beam.bEnableVertexBeams;
-		Sub->SetActiveVertexBeamStyle(Beam);
+		FRVDPolygonStyle Poly = Sub->GetActivePolygonStyle();
+		Poly.bEnableCornerBeams = !Poly.bEnableCornerBeams;
+		if (Poly.bEnableCornerBeams && Poly.WallHeightCm <= 1.0f)
+		{
+			Poly.WallHeightCm = 240.0f;
+		}
+		Sub->SetActivePolygonStyle(Poly);
 		RefreshVisualState();
 	}
 }

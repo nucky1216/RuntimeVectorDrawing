@@ -84,15 +84,4 @@ public:
 		FRVDMeshData* OutOptionalOutlineMeshData = nullptr,
 		FRVDMeshData* OutOptionalWallMeshData = nullptr,
 		FRVDMeshData* OutOptionalTopCapMeshData = nullptr);
-
-	/**
-	 * 5) 批量构建全部顶点/拐点处的竖向全息光束（单 Mesh 批处理零额外组件开销）：
-	 * - OutPillarsMeshData：所有顶点竖向光束柱体（外法线朝外、UV.y=0..1 自底向顶）；
-	 * - OutOptionalBaseRingsMeshData：可选每个顶点底部的贴地脉冲光环圆盘面片。
-	 */
-	static bool BuildVertexBeamsMesh(
-		TConstArrayView<FVector> AnchorPoints,
-		const FRVDVertexBeamStyle& Style,
-		FRVDMeshData& OutPillarsMeshData,
-		FRVDMeshData* OutOptionalBaseRingsMeshData = nullptr);
 };

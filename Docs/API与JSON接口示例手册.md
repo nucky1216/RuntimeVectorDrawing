@@ -16,7 +16,7 @@
    - [3.3 多边形面 / 3D 围墙带盖（`polygon`）](#33-多边形面--3d-围墙带盖polygon)
    - [3.4 圆形 / 椭圆形 / 空心环雷达围栏（`circle` / `ellipse`）](#34-圆形--椭圆形--空心环雷达围栏circle--ellipse)
    - [3.5 POI 点位图标（`poi`）](#35-poi-点位图标poi)
-   - [3.6 通用附加字段：顶点竖向光束（`vertexBeams`）与关键字换肤（`materialPreset`）](#36-通用附加字段顶点竖向光束vertexbeams与关键字换肤materialpreset)
+   - [3.6 通用附加字段：关键字查表换肤（`materialPreset`）与墙角光柱作用域说明](#36-通用附加字段关键字查表换肤materialpreset与墙角光柱作用域说明)
    - [3.7 批量生成与原地热更新示例](#37-批量生成与原地热更新示例)
 4. [蓝图与 C++ 调用示例](#4-蓝图与-c-调用示例)
    - [4.1 蓝图调用（标准 JSON 字符串）](#41-蓝图调用标准-json-字符串)
@@ -39,7 +39,7 @@
 | :--- | :--- | :--- | :--- |
 | `SpawnFromJsonString` | `从JSON字符串生成矢量几何` | 蓝图 & C++ | 解析单个 JSON Object 字符串并生成图元，返回 `FGuid` |
 | `SpawnBatchFromJsonString` | `从JSON字符串批量生成矢量几何` | 蓝图 & C++ | 一次解析 `[...]` 数组或 `{"items":[...]}` 对象批量生成多个图元 |
-| `UpdateItemFromJsonString` | `用JSON字符串热更新已有图元` | 蓝图 & C++ | 按 `FGuid` 原地局部覆盖已有图元的点位、样式、光束或材质 |
+| `UpdateItemFromJsonString` | `用JSON字符串热更新已有图元` | 蓝图 & C++ | 按 `FGuid` 原地局部覆盖已有图元的点位、样式或材质预设 |
 | `ExportDrawnItemsToJsonString` | `导出全部已绘制图元为JSON字符串` | 蓝图 & C++ | 将当前世界全部已绘制图元导出为标准 JSON 数组（支持 `bPrettyPrint`） |
 | `ValidateJsonString` | `校验矢量几何JSON合法性` | 蓝图 & C++ | 仅校验语法、`type` 与必填坐标字段，不生成场景对象 |
 | `GetExampleJsonString` | `获取单图元标准JSON示例` | 蓝图 & C++ | 返回指定图元类型的完整可运行示例 JSON |
@@ -98,7 +98,7 @@
 | `heightOffsetCm` | number | `5.0` | 贴地抬升防 Z-Fighting 高度 |
 | `customMaterial` | string | `""` | 自定义 UE 材质资产路径（软引用） |
 
-**完整示例：激光双轨核心流光宽条带 + 全拐点竖向光束**
+**完整示例：激光双轨核心流光宽条带**
 ```json
 {
   "type": "ribbon",
@@ -112,14 +112,6 @@
     "endArrow": true,
     "color": "#38BDF8FF",
     "animSpeed": 0.75
-  },
-  "vertexBeams": {
-    "enabled": true,
-    "placement": "AllVertices",
-    "heightCm": 340,
-    "radiusCm": 20,
-    "color": "#7DD3FCFF",
-    "showBaseRing": true
   }
 }
 ```
@@ -131,7 +123,7 @@
 - **必填字段**：`"type": "pipe"`、`"points"`（至少 2 个点）
 - **常用样式字段**：`radiusCm`（管径半径）、`radialSegments`（圆周分段 `4~48`）、`cornerFilletRadiusCm`（3D 弯头倒角半径）、`capEnds`（封端盖）、`closedLoop`（闭合环管）、`smoothSpline`、`color` / `startColor` / `endColor`、`animSpeed`、`emissiveStrength`、`opacity`、`heightOffsetCm`、`customMaterial`。
 
-**完整示例：双螺旋 DNA 能量 3D 立体爬升管道 + 起止点光束**
+**完整示例：双螺旋 DNA 能量 3D 立体爬升管道**
 ```json
 {
   "type": "pipe",
@@ -144,12 +136,6 @@
     "capEnds": true,
     "color": "#22D3EEFF",
     "animSpeed": 0.85
-  },
-  "vertexBeams": {
-    "enabled": true,
-    "placement": "EndpointsOnly",
-    "heightCm": 360,
-    "color": "#38BDF8FF"
   }
 }
 ```
@@ -168,13 +154,16 @@
 | `fillColor` | color | 半透蓝 | 底面填充色 |
 | `wallHeightCm` / `wallHeight` | number | `0` | 垂直拉伸 3D 围墙高度（`>1cm` 自动拉伸外环与孔洞围墙） |
 | `topCap` / `generateTopCap` | bool | `false` | 围墙顶部是否封闭盖板形成完整 3D 多边形柱体 |
-| `wallStyle` | string | `"HologramScan"` / `"HexEnergyShield"` / `"HazardStripe"` / `"DualLayerCrossGrid"` / `"FogDotMatrix"` / `"EnergyCurtain"` | 内置 6 套围墙光幕风格（亦支持中文关键字如 `"蜂窝"`、`"斜纹"`、`"光柱"`） |
+| `wallStyle` | string | `"HologramScan"` / `"HexEnergyShield"` / `"HazardStripe"` / `"DualLayerCrossGrid"` / `"FogDotMatrix"` / `"EnergyCurtain"` / `"SmartCityBoundary"` | 内置 **7 套**围墙光幕风格（均支持在真实转角处纯材质渲染墙角光柱；`SmartCityBoundary` 为 1:1 智慧城市光针边界复刻；亦支持中文关键字如 `"蜂窝"`、`"斜纹"`、`"智慧城市"`、`"光针"`） |
 | `wallColor` | color | 科技青蓝 | 围墙光幕主色 |
 | `wallGradientPower` / `wallScanSpeed` / `wallPatternScale` / `wallBackgroundFill` | number | `1.8` / `0.55` / `1.0` / `0.35` | 围墙垂直渐隐幂次、动效速度、纹样缩放、底雾填充强度 |
+| `cornerBeams` / `enableCornerBeams` | bool | `true` | 是否在多边形墙面真实转角处以**纯材质 `UV1` 距离通道**表现竖向尖针光束与外溢柔光（零额外几何体，且不在线/点/圆形上出现） |
+| `cornerBeamStrength` | number | `1.25` | 多边形墙角光柱发光强度（推荐 `SmartCityBoundary` 设 `1.6 ~ 2.0`） |
+| `cornerBeamWidthCm` | number | `48.0` | 多边形墙角光柱物理横向扩散宽度（cm，推荐 `38 ~ 52`） |
 | `drawOutline` / `outlineWidthCm` / `outlineColor` | bool/num/color | `true` / `20` | 是否生成闭合无折叠高光边框 |
 | `fillMaterial` / `wallMaterial` / `outlineMaterial` | string | `""` | 分别覆写底面/围墙/边框自定义材质路径 |
 
-**完整示例：凹 L 形六边蜂窝护盾 3D 围墙 + 顶盖 + 全顶点光束**
+**完整示例：智慧城市光针边界围墙（1:1 复刻风格，凹 L 形 6 个真实转角自动生成墙角光针与柔光柱）**
 ```json
 {
   "type": "polygon",
@@ -183,23 +172,16 @@
     [460, 620, 50], [460, 980, 50], [0, 980, 50]
   ],
   "style": {
-    "groundFill": true,
-    "fillStyle": "TechGrid",
-    "fillColor": "#1E88E580",
-    "wallHeightCm": 260,
-    "topCap": true,
-    "wallStyle": "HexEnergyShield",
-    "wallColor": "#22D3EED8",
-    "wallPatternScale": 1.2,
-    "drawOutline": true,
-    "outlineWidthCm": 22
-  },
-  "vertexBeams": {
-    "enabled": true,
-    "placement": "AllVertices",
-    "heightCm": 420,
-    "radiusCm": 20,
-    "showBaseRing": true
+    "groundFill": false,
+    "wallHeightCm": 380,
+    "topCap": false,
+    "wallStyle": "SmartCityBoundary",
+    "wallColor": "#1AC7FFEB",
+    "wallScanSpeed": 0.0,
+    "cornerBeams": true,
+    "cornerBeamStrength": 1.85,
+    "cornerBeamWidthCm": 42,
+    "drawOutline": false
   }
 }
 ```
@@ -220,7 +202,7 @@
 | `innerHoleRatio` / `innerHoleRadiusRatio` | number | `0.0` | 内孔半径比例（`0` 为实心圆，`0.05 ~ 0.92` 为空心圆环且自动生成内外双墙） |
 | `fillAnimSpeed` | number | `0.45` | 极坐标雷达扇面旋转扫描速度 |
 
-**示例 A：椭圆形极坐标旋转雷达扫描 + 垂直光柱幕帘围墙 + 中心定位光束**
+**示例 A：椭圆形极坐标旋转雷达扫描 + 垂直光柱幕帘围墙**
 ```json
 {
   "type": "ellipse",
@@ -238,12 +220,6 @@
     "topCap": false,
     "wallStyle": "EnergyCurtain",
     "wallColor": "#2DD4BFD8"
-  },
-  "vertexBeams": {
-    "enabled": true,
-    "placement": "CenterOnly",
-    "heightCm": 480,
-    "color": "#5EEAD4FF"
   }
 }
 ```
@@ -287,30 +263,14 @@
 
 ---
 
-### 3.6 通用附加字段：顶点竖向光束（`vertexBeams`）与关键字换肤（`materialPreset`）
+### 3.6 通用附加字段：关键字查表换肤（`materialPreset`）与墙角光柱作用域说明
 
-- **快速开启默认光束**：直接写 `"vertexBeams": true`。
-- **精细控制光束**：
-  ```json
-  "vertexBeams": {
-    "enabled": true,
-    "placement": "AllVertices",
-    "heightCm": 380,
-    "radiusCm": 20,
-    "topRadiusRatio": 0.45,
-    "segments": 12,
-    "color": "#7DD3FCFF",
-    "emissiveStrength": 1.35,
-    "opacity": 0.82,
-    "gradientPower": 1.8,
-    "animSpeed": 0.8,
-    "showBaseRing": true,
-    "baseRingMultiplier": 2.4
-  }
-  ```
-  - `placement` 可选：`"AllVertices"`（全部控制点/椭圆四轴端点）、`"EndpointsOnly"`（仅起止点）、`"CornersOnly"`（仅中间拐点）、`"CenterOnly"`（区域中心）。
 - **关键字查表换肤**：
-  - 传入 `"materialPreset": "Wall_HexShield"`（精确 RowName）或 `"materialKeyword": "蜂窝"`（中英文模糊关键词），系统自动查询 `/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets` 并套用对应材质，同时保留 JSON 中显式指定的颜色与尺寸参数。
+  - 传入 `"materialPreset": "Wall_SmartCityBoundary"`（精确 `PresetKey`）或 `"materialKeyword": "智慧城市"` / `"蜂窝"`（中英文模糊关键词），系统自动查询 `/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets` 并套用对应材质，同时保留 JSON 中显式指定的颜色与尺寸参数。
+- **墙角光柱作用域约定（纯材质实现）**：
+  - 墙角光柱（`cornerBeams` / `cornerBeamStrength` / `cornerBeamWidthCm`）**仅在 `polygon` 的 3D 围墙材质上通过 `UV1`（距前后真实转角物理厘米距离）渲染**，零额外实例化几何体；
+  - 直边共线细分中点（折角 `< ~5.1°`）不会误触发光柱；
+  - `ribbon`、`pipe`、`poi` 及平滑连续边界的 `circle`/`ellipse` 均**不生成**墙角光柱（圆形围墙自动向 `UV1` 写入大距离哨兵并置 `CornerBeamStrength = 0`）。
 
 ---
 
@@ -333,14 +293,20 @@
     {
       "type": "polygon",
       "points": [[0, 2000, 50], [800, 2000, 50], [800, 2800, 50], [0, 2800, 50]],
-      "materialPreset": "蜂窝",
-      "style": { "wallHeightCm": 240, "topCap": true }
+      "materialPreset": "智慧城市",
+      "style": {
+        "groundFill": false,
+        "wallHeightCm": 380,
+        "topCap": false,
+        "drawOutline": false,
+        "cornerBeams": true,
+        "cornerBeamStrength": 1.85
+      }
     },
     {
       "type": "ribbon",
       "points": [[-500, 0, 50], [-500, 900, 50]],
-      "style": { "widthCm": 180, "patternMode": "Dashed" },
-      "vertexBeams": true
+      "style": { "widthCm": 180, "patternMode": "Dashed" }
     }
   ]
 }
@@ -349,9 +315,13 @@
 **原地热更新（`UpdateItemFromJsonString`，只需传入要变更的局部字段）**
 ```json
 {
-  "points": [[0, 0, 50], [1500, 0, 50], [1500, 1500, 50]],
-  "style": { "widthCm": 320, "color": "#FF6B35FF" },
-  "vertexBeams": { "enabled": true, "heightCm": 500 }
+  "points": [[0, 0, 50], [1500, 0, 50], [1500, 1500, 50], [0, 1500, 50]],
+  "style": {
+    "wallHeightCm": 420,
+    "wallColor": "#1AC7FFEB",
+    "cornerBeamStrength": 2.0,
+    "cornerBeamWidthCm": 46
+  }
 }
 ```
 
@@ -517,7 +487,6 @@ MeshComp->BuildRibbonFromSpline(MySpline, RibbonStyle, /*Section=*/ 0);
 MeshComp->BuildPipeFromWorldPoints(PipePts, PipeStyle, /*Section=*/ 1);
 MeshComp->BuildPolygonFromWorldPoints(PolyPts, PolyStyle, /*Fill=*/ 2, /*Outline=*/ 3, /*Wall=*/ 4, /*Cap=*/ 5);
 MeshComp->BuildCircleEllipseFromWorldCenter(Center, CircleStyle, /*Fill=*/ 6, /*Outline=*/ 7, /*Wall=*/ 8, /*Cap=*/ 9);
-MeshComp->BuildVertexBeamsFromWorldPoints(CornerPts, BeamStyle, /*Pillar=*/ 10, /*BaseRing=*/ 11);
 ```
 
 ### 5.4 `FRVDGeometryBuilder`（纯数学离屏/多线程几何构建）
@@ -528,7 +497,6 @@ MeshComp->BuildVertexBeamsFromWorldPoints(CornerPts, BeamStyle, /*Pillar=*/ 10, 
 - `FRVDGeometryBuilder::BuildPipeMesh(ControlPoints, PipeStyle, OutMesh)`
 - `FRVDGeometryBuilder::BuildPolygonMesh(BoundaryPoints, PolygonStyle, OutFill, &OutOutline, &OutWall, &OutCap)`
 - `FRVDGeometryBuilder::BuildCircleEllipseMesh(CenterPoint, CircleStyle, OutFill, &OutOutline, &OutWall, &OutCap)`
-- `FRVDGeometryBuilder::BuildVertexBeamsMesh(AnchorPoints, BeamStyle, OutPillars, &OutBaseRings)`
 
 ---
 
@@ -556,5 +524,5 @@ MeshComp->BuildVertexBeamsFromWorldPoints(CornerPts, BeamStyle, /*Pillar=*/ 10, 
 | `Wall_CrossGrid` | 双层视差科技网格墙 | `Wall` | `M_RVD_PolygonWall_CrossGrid` | `围墙, 网格, 双层, 视差, 十字, cross, grid` |
 | `Wall_FogDotMatrix` | 柔雾波点边界幕墙 | `Wall` | `M_RVD_PolygonWall_FogDotMatrix` | `围墙, 柔雾, 波点, 点阵, 洁净, fog, dots` |
 | `Wall_EnergyCurtain` | 垂直能量光柱幕帘墙 | `Wall` | `M_RVD_PolygonWall_EnergyCurtain` | `围墙, 光柱, 幕帘, 光雨, curtain, beam` |
-| `Beam_HoloPillar` | 体积感全息顶点光束 | `VertexBeam` | `M_RVD_VertexBeam` | `光束, 光柱, 顶点, 拐点, 信标, beam, pillar` |
+| `Wall_SmartCityBoundary` | 智慧城市光针边界墙(复刻) | `Wall` | `M_RVD_PolygonWall_CityBoundary` | `围墙, 智慧城市, 城市, 边界, 光针, 光柱, 大屏, 霓虹, 蓝光, city, boundary, spire, neon, beam` |
 | `POI_RadarPulse` | POI地面脉冲雷达圆环 | `POI` | `M_RVD_POIPulseRing` | `POI, 点位, 锚点, 脉冲, 波纹, pulse, ring` |

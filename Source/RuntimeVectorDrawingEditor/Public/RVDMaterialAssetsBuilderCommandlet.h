@@ -22,15 +22,15 @@
  *   [区域填充类]
  *     7. M_RVD_PolygonZone                 （科技抗锯齿细网格面）
  *     8. M_RVD_PolygonZone_RadarSweep      （极坐标同心距圈+旋转雷达扫描面）
- *   [3D围墙/光幕类]
- *     9. M_RVD_PolygonWall                 （全息渐变扫描幕）
- *    10. M_RVD_PolygonWall_HexShield       （蜂窝六边形能量护盾墙）
- *    11. M_RVD_PolygonWall_HazardStripe    （45° 斜向警示光幕）
- *    12. M_RVD_PolygonWall_CrossGrid       （双层视差科技网格墙）
- *    13. M_RVD_PolygonWall_FogDotMatrix    （柔雾波点边界幕）
- *    14. M_RVD_PolygonWall_EnergyCurtain   （垂直能量光柱幕帘）
- *   [顶点光束 & POI类]
- *    15. M_RVD_VertexBeam                  （Fresnel 羽化体积感竖向光束+流光脉冲）
+ *   [3D围墙/光幕类 — 全系内置 UV1 多边形拐角垂直光柱着色]
+ *     9. M_RVD_PolygonWall                 （全息光柱围栏幕墙）
+ *    10. M_RVD_PolygonWall_HexShield       （蜂窝六边形能量护盾墙+拐角光柱）
+ *    11. M_RVD_PolygonWall_HazardStripe    （45° 斜向警示光幕+拐角光柱）
+ *    12. M_RVD_PolygonWall_CrossGrid       （双层视差科技网格墙+拐角光柱）
+ *    13. M_RVD_PolygonWall_FogDotMatrix    （柔雾波点边界幕+拐角光柱）
+ *    14. M_RVD_PolygonWall_EnergyCurtain   （垂直能量光柱幕帘+拐角光柱）
+ *    15. M_RVD_PolygonWall_CityBoundary    （智慧城市光针边界：粗亮霓虹底带+纯净玻璃幕+腰部上沿细线+刺破上沿的拐角垂直光针与柔光柱）
+ *   [POI类]
  *    16. M_RVD_POIPulseRing                （SDF 脉冲雷达波纹圆环）
  *   [材质预设 DataTable]
  *    - /RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets（20 行中英文关键字索引预设）

@@ -30,7 +30,7 @@ enum class ERVDBuiltInMaterialSlot : uint8
 	PolygonWallCrossGrid,
 	PolygonWallFogDotMatrix,
 	PolygonWallEnergyCurtain,
-	VertexBeam,
+	PolygonWallCityBoundary,
 	POIPulseRing
 };
 
@@ -150,22 +150,6 @@ public:
 		int32 WallSectionIndex = 2,
 		int32 TopCapSectionIndex = 3);
 
-	/** 在指定世界坐标锚点集处批量生成竖向全息光束与底部脉冲锚环 */
-	UFUNCTION(BlueprintCallable, Category = "RVD|VertexBeam", meta = (DisplayName = "从世界点批量构建顶点竖向光束"))
-	bool BuildVertexBeamsFromWorldPoints(
-		const TArray<FVector>& WorldAnchorPoints,
-		const FRVDVertexBeamStyle& Style,
-		int32 PillarSectionIndex = 4,
-		int32 BaseRingSectionIndex = 5);
-
-	/** 在指定局部坐标锚点集处批量生成竖向全息光束与底部脉冲锚环 */
-	UFUNCTION(BlueprintCallable, Category = "RVD|VertexBeam", meta = (DisplayName = "从局部点批量构建顶点竖向光束"))
-	bool BuildVertexBeamsFromLocalPoints(
-		const TArray<FVector>& LocalAnchorPoints,
-		const FRVDVertexBeamStyle& Style,
-		int32 PillarSectionIndex = 4,
-		int32 BaseRingSectionIndex = 5);
-
 	/** 直接提交预构建的 FRVDMeshData 至指定 Section（供高级/批处理调用） */
 	bool CommitMeshDataToSection(
 		const FRVDMeshData& MeshData,
@@ -179,7 +163,9 @@ public:
 		float PatternMode = 0.0f,
 		float DashRatio = 0.52f,
 		float PatternScaleUV = 1.0f,
-		float BackgroundFill = 0.22f);
+		float BackgroundFill = 0.22f,
+		float CornerBeamStrength = 0.0f,
+		float CornerBeamWidthCm = 32.0f);
 
 	UFUNCTION(BlueprintCallable, Category = "RVD|Mesh", meta = (DisplayName = "清除单个网格段"))
 	void ClearSection(int32 SectionIndex);
@@ -236,7 +222,9 @@ private:
 		float PatternMode,
 		float DashRatio,
 		float PatternScaleUV,
-		float BackgroundFill);
+		float BackgroundFill,
+		float CornerBeamStrength,
+		float CornerBeamWidthCm);
 	void TransformWorldPointsToLocal(TConstArrayView<FVector> WorldPoints, TArray<FVector>& OutLocalPoints) const;
 
 	UPROPERTY(Transient)

@@ -45,7 +45,7 @@ private:
 	UFUNCTION() void HandleClickModePipe();
 	UFUNCTION() void HandleClickModePolygon();
 	UFUNCTION() void HandleClickModeCircle();
-	UFUNCTION() void HandleClickToggleVertexBeams();
+	UFUNCTION() void HandleClickTogglePolygonCornerBeams();
 	UFUNCTION() void HandleClickToggleCircleEllipseShape();
 	UFUNCTION() void HandleClickSizeMinus();
 	UFUNCTION() void HandleClickSizePlus();
@@ -81,7 +81,6 @@ private:
 	TWeakObjectPtr<UButton> BtnModePipe;
 	TWeakObjectPtr<UButton> BtnModePolygon;
 	TWeakObjectPtr<UButton> BtnModeCircle;
-	TWeakObjectPtr<UButton> BtnVertexBeams;
 	TWeakObjectPtr<UButton> BtnThroughWall;
 	TWeakObjectPtr<UHorizontalBox> SubStyleRow;
 	TWeakObjectPtr<UButton> BtnRibbonPattern;
@@ -92,6 +91,7 @@ private:
 	TWeakObjectPtr<UButton> BtnWallPlus;
 	TWeakObjectPtr<UButton> BtnPolygonTopCap;
 	TWeakObjectPtr<UButton> BtnPolygonGroundFill;
+	TWeakObjectPtr<UButton> BtnPolygonCornerBeams;
 	TWeakObjectPtr<UTextBlock> SizeValueText;
 	TWeakObjectPtr<UTextBlock> StatusHintText;
 

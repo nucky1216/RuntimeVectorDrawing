@@ -250,11 +250,12 @@ namespace RVDJsonInternal
 
 	static ERVDPolygonWallStyle ParseWallStyle(const FString& Str, const ERVDPolygonWallStyle DefaultVal)
 	{
+		if (Str.Contains(TEXT("City"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Boundary"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Spire"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("智慧城市")) || Str.Contains(TEXT("光针")) || Str.Contains(TEXT("边界"))) return ERVDPolygonWallStyle::SmartCityBoundary;
 		if (Str.Contains(TEXT("Hex"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("蜂窝"))) return ERVDPolygonWallStyle::HexEnergyShield;
 		if (Str.Contains(TEXT("Hazard"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Stripe"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("警示")) || Str.Contains(TEXT("斜纹"))) return ERVDPolygonWallStyle::HazardStripe;
 		if (Str.Contains(TEXT("Cross"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Grid"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("网格"))) return ERVDPolygonWallStyle::DualLayerCrossGrid;
 		if (Str.Contains(TEXT("Fog"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Dot"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("柔雾")) || Str.Contains(TEXT("波点"))) return ERVDPolygonWallStyle::FogDotMatrix;
-		if (Str.Contains(TEXT("Curtain"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Beam"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("幕帘")) || Str.Contains(TEXT("光柱"))) return ERVDPolygonWallStyle::EnergyCurtain;
+		if (Str.Contains(TEXT("Curtain"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("幕帘"))) return ERVDPolygonWallStyle::EnergyCurtain;
 		if (Str.Contains(TEXT("Holo"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Scan"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("全息"))) return ERVDPolygonWallStyle::HologramScan;
 		return DefaultVal;
 	}
@@ -264,62 +265,6 @@ namespace RVDJsonInternal
 		if (Str.Contains(TEXT("Radar"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Sweep"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("雷达"))) return ERVDZoneFillStyle::RadarSweep;
 		if (Str.Contains(TEXT("Grid"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Tech"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("网格"))) return ERVDZoneFillStyle::TechGrid;
 		return DefaultVal;
-	}
-
-	static ERVDVertexBeamPlacement ParseBeamPlacement(const FString& Str, const ERVDVertexBeamPlacement DefaultVal)
-	{
-		if (Str.Contains(TEXT("Endpoint"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("起止"))) return ERVDVertexBeamPlacement::EndpointsOnly;
-		if (Str.Contains(TEXT("Corner"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("拐角"))) return ERVDVertexBeamPlacement::CornersOnly;
-		if (Str.Contains(TEXT("Center"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("中心"))) return ERVDVertexBeamPlacement::CenterOnly;
-		if (Str.Contains(TEXT("All"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("全部"))) return ERVDVertexBeamPlacement::AllVertices;
-		return DefaultVal;
-	}
-
-	static void ParseVertexBeamStyleFromJson(const TSharedPtr<FJsonObject>& RootObj, FRVDVertexBeamStyle& InOutBeam)
-	{
-		const TSharedPtr<FJsonValue> BeamVal = FindValueCaseInsensitive(RootObj, TEXT("vertexBeams"));
-		if (!BeamVal.IsValid())
-		{
-			return;
-		}
-		if (BeamVal->Type == EJson::Boolean)
-		{
-			InOutBeam.bEnableVertexBeams = BeamVal->AsBool();
-			return;
-		}
-		if (BeamVal->Type != EJson::Object)
-		{
-			return;
-		}
-
-		const TSharedPtr<FJsonObject> BObj = BeamVal->AsObject();
-		InOutBeam.bEnableVertexBeams = true;
-		TryGetBoolCaseInsensitive(BObj, TEXT("enabled"), InOutBeam.bEnableVertexBeams);
-
-		FString PlaceStr;
-		if (TryGetStringCaseInsensitive(BObj, TEXT("placement"), PlaceStr))
-		{
-			InOutBeam.Placement = ParseBeamPlacement(PlaceStr, InOutBeam.Placement);
-		}
-
-		double Num = 0.0;
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("heightCm"), Num)) { InOutBeam.BeamHeightCm = static_cast<float>(Num); }
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("radiusCm"), Num)) { InOutBeam.BeamRadiusCm = static_cast<float>(Num); }
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("topRadiusRatio"), Num)) { InOutBeam.BeamTopRadiusRatio = static_cast<float>(Num); }
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("segments"), Num)) { InOutBeam.BeamRadialSegments = static_cast<int32>(Num); }
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("emissiveStrength"), Num)) { InOutBeam.EmissiveStrength = static_cast<float>(Num); }
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("opacity"), Num)) { InOutBeam.Opacity = static_cast<float>(Num); }
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("gradientPower"), Num)) { InOutBeam.GradientPower = static_cast<float>(Num); }
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("animSpeed"), Num)) { InOutBeam.AnimSpeed = static_cast<float>(Num); }
-		TryGetBoolCaseInsensitive(BObj, TEXT("showBaseRing"), InOutBeam.bShowBaseRing);
-		if (TryGetNumberCaseInsensitive(BObj, TEXT("baseRingMultiplier"), Num)) { InOutBeam.BaseRingRadiusMultiplier = static_cast<float>(Num); }
-		TryGetColor(BObj, TEXT("color"), InOutBeam.BeamColor);
-
-		FString MatPath;
-		if (TryGetStringCaseInsensitive(BObj, TEXT("material"), MatPath) && !MatPath.IsEmpty())
-		{
-			InOutBeam.CustomBeamMaterial = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(MatPath));
-		}
 	}
 
 	static void ApplyStyleOverridesToRibbon(const TSharedPtr<FJsonObject>& StyleObj, FRVDRibbonStyle& InOut)
@@ -403,6 +348,9 @@ namespace RVDJsonInternal
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("wallScanSpeed"), Num)) { InOut.WallScanSpeed = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("wallPatternScale"), Num)) { InOut.WallPatternScale = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("wallBackgroundFill"), Num)) { InOut.WallBackgroundFill = static_cast<float>(Num); }
+		if (TryGetBoolCaseInsensitive(StyleObj, TEXT("cornerBeams"), bFlag) || TryGetBoolCaseInsensitive(StyleObj, TEXT("enableCornerBeams"), bFlag)) { InOut.bEnableCornerBeams = bFlag; }
+		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("cornerBeamStrength"), Num)) { InOut.CornerBeamStrength = static_cast<float>(Num); }
+		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("cornerBeamWidthCm"), Num)) { InOut.CornerBeamWidthCm = static_cast<float>(Num); }
 		if (TryGetBoolCaseInsensitive(StyleObj, TEXT("drawOutline"), bFlag)) { InOut.bDrawOutline = bFlag; }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("outlineWidthCm"), Num)) { InOut.OutlineWidthCm = static_cast<float>(Num); }
 		if (TryGetColor(StyleObj, TEXT("outlineColor"), Col)) { InOut.OutlineColor = Col; }
@@ -580,13 +528,7 @@ namespace RVDJsonInternal
 			ApplyStyleOverridesToCircle(RootObj, CircleStyle);
 			ApplyStyleOverridesToCircle(StyleSubObj, CircleStyle);
 
-			FRVDVertexBeamStyle BeamStyle = DrawSub->GetActiveVertexBeamStyle();
-			ParseVertexBeamStyleFromJson(RootObj, BeamStyle);
-
-			const FRVDVertexBeamStyle SavedBeam = DrawSub->GetActiveVertexBeamStyle();
-			DrawSub->SetActiveVertexBeamStyle(BeamStyle);
 			OutItemId = DrawSub->SpawnCircleEllipse(Center, CircleStyle);
-			DrawSub->SetActiveVertexBeamStyle(SavedBeam);
 
 			if (!OutItemId.IsValid())
 			{
@@ -611,11 +553,6 @@ namespace RVDJsonInternal
 			return false;
 		}
 
-		FRVDVertexBeamStyle BeamStyle = DrawSub->GetActiveVertexBeamStyle();
-		ParseVertexBeamStyleFromJson(RootObj, BeamStyle);
-		const FRVDVertexBeamStyle SavedBeam = DrawSub->GetActiveVertexBeamStyle();
-		DrawSub->SetActiveVertexBeamStyle(BeamStyle);
-
 		bool bSmoothSpline = false;
 		TryGetBoolCaseInsensitive(RootObj, TEXT("smoothSpline"), bSmoothSpline);
 		if (StyleSubObj.IsValid())
@@ -627,7 +564,6 @@ namespace RVDJsonInternal
 		{
 			if (Points.Num() < 2)
 			{
-				DrawSub->SetActiveVertexBeamStyle(SavedBeam);
 				OutError = TEXT("Ribbon 至少需要 2 个控制点");
 				return false;
 			}
@@ -640,7 +576,6 @@ namespace RVDJsonInternal
 		{
 			if (Points.Num() < 2)
 			{
-				DrawSub->SetActiveVertexBeamStyle(SavedBeam);
 				OutError = TEXT("Pipe 至少需要 2 个控制点");
 				return false;
 			}
@@ -653,7 +588,6 @@ namespace RVDJsonInternal
 		{
 			if (Points.Num() < 3)
 			{
-				DrawSub->SetActiveVertexBeamStyle(SavedBeam);
 				OutError = TEXT("Polygon 至少需要 3 个边界点");
 				return false;
 			}
@@ -664,12 +598,9 @@ namespace RVDJsonInternal
 		}
 		else
 		{
-			DrawSub->SetActiveVertexBeamStyle(SavedBeam);
 			OutError = FString::Printf(TEXT("未知图元类型 \"%s\"（支持: poi / ribbon / pipe / polygon / circle / ellipse）"), *TypeStr);
 			return false;
 		}
-
-		DrawSub->SetActiveVertexBeamStyle(SavedBeam);
 
 		if (!OutItemId.IsValid())
 		{
@@ -827,8 +758,6 @@ bool URVDJsonBlueprintLibrary::UpdateItemFromJsonObject(
 
 	if (ARVDVectorShapeActor* ShapeActor = Cast<ARVDVectorShapeActor>(ExistingActor))
 	{
-		RVDJsonInternal::ParseVertexBeamStyleFromJson(RootObj, ShapeActor->VertexBeamStyle);
-
 		if (ShapeActor->ShapeType == ERVDPrimitiveType::CircleEllipse)
 		{
 			FVector NewCenter;
@@ -1159,12 +1088,6 @@ FString URVDJsonBlueprintLibrary::GetExampleJsonString(const ERVDPrimitiveType P
 			"    \"radiusCm\": 36,\n"
 			"    \"color\": \"#22D3EEFF\",\n"
 			"    \"animSpeed\": 0.85\n"
-			"  },\n"
-			"  \"vertexBeams\": {\n"
-			"    \"enabled\": true,\n"
-			"    \"placement\": \"EndpointsOnly\",\n"
-			"    \"heightCm\": 360,\n"
-			"    \"color\": \"#38BDF8FF\"\n"
 			"  }\n"
 			"}");
 
@@ -1173,23 +1096,16 @@ FString URVDJsonBlueprintLibrary::GetExampleJsonString(const ERVDPrimitiveType P
 			"  \"type\": \"polygon\",\n"
 			"  \"points\": [[0, 0, 50], [900, 0, 50], [900, 620, 50], [460, 620, 50], [460, 980, 50], [0, 980, 50]],\n"
 			"  \"style\": {\n"
-			"    \"groundFill\": true,\n"
-			"    \"fillStyle\": \"TechGrid\",\n"
-			"    \"fillColor\": \"#1E88E580\",\n"
-			"    \"wallHeightCm\": 260,\n"
-			"    \"topCap\": true,\n"
-			"    \"wallStyle\": \"HexEnergyShield\",\n"
-			"    \"wallColor\": \"#22D3EED8\",\n"
-			"    \"wallPatternScale\": 1.2,\n"
-			"    \"drawOutline\": true,\n"
-			"    \"outlineWidthCm\": 22\n"
-			"  },\n"
-			"  \"vertexBeams\": {\n"
-			"    \"enabled\": true,\n"
-			"    \"placement\": \"AllVertices\",\n"
-			"    \"heightCm\": 420,\n"
-			"    \"radiusCm\": 20,\n"
-			"    \"showBaseRing\": true\n"
+			"    \"groundFill\": false,\n"
+			"    \"wallHeightCm\": 380,\n"
+			"    \"topCap\": false,\n"
+			"    \"wallStyle\": \"SmartCityBoundary\",\n"
+			"    \"wallColor\": \"#1AC7FFEB\",\n"
+			"    \"wallScanSpeed\": 0.0,\n"
+			"    \"cornerBeams\": true,\n"
+			"    \"cornerBeamStrength\": 1.85,\n"
+			"    \"cornerBeamWidthCm\": 42,\n"
+			"    \"drawOutline\": false\n"
 			"  }\n"
 			"}");
 
@@ -1210,12 +1126,6 @@ FString URVDJsonBlueprintLibrary::GetExampleJsonString(const ERVDPrimitiveType P
 			"    \"topCap\": false,\n"
 			"    \"wallStyle\": \"EnergyCurtain\",\n"
 			"    \"wallColor\": \"#2DD4BFD8\"\n"
-			"  },\n"
-			"  \"vertexBeams\": {\n"
-			"    \"enabled\": true,\n"
-			"    \"placement\": \"CenterOnly\",\n"
-			"    \"heightCm\": 480,\n"
-			"    \"color\": \"#5EEAD4FF\"\n"
 			"  }\n"
 			"}");
 
@@ -1233,14 +1143,6 @@ FString URVDJsonBlueprintLibrary::GetExampleJsonString(const ERVDPrimitiveType P
 			"    \"endArrow\": true,\n"
 			"    \"color\": \"#38BDF8FF\",\n"
 			"    \"animSpeed\": 0.75\n"
-			"  },\n"
-			"  \"vertexBeams\": {\n"
-			"    \"enabled\": true,\n"
-			"    \"placement\": \"AllVertices\",\n"
-			"    \"heightCm\": 340,\n"
-			"    \"radiusCm\": 20,\n"
-			"    \"color\": \"#7DD3FCFF\",\n"
-			"    \"showBaseRing\": true\n"
 			"  }\n"
 			"}");
 	}

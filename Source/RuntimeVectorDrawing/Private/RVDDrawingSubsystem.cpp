@@ -568,15 +568,6 @@ void URVDDrawingSubsystem::SetActiveCircleStyle(const FRVDCircleStyle& InStyle)
 	}
 }
 
-void URVDDrawingSubsystem::SetActiveVertexBeamStyle(const FRVDVertexBeamStyle& InStyle)
-{
-	ActiveVertexBeamStyle = InStyle;
-	if (ActiveDrawMode != ERVDDrawToolMode::None && ActiveDrawMode != ERVDDrawToolMode::POI)
-	{
-		RefreshLivePreviewVisuals();
-	}
-}
-
 void URVDDrawingSubsystem::SetActivePOIStyle(const FRVDPOIStyle& InStyle)
 {
 	ActivePOIStyle = InStyle;
@@ -649,7 +640,6 @@ FGuid URVDDrawingSubsystem::SpawnRibbon(const TArray<FVector>& WorldPoints, cons
 	ShapeActor->ItemId = NewId;
 	ShapeActor->bAutoRebuildInConstruction = false;
 	ShapeActor->RibbonStyle = Style;
-	ShapeActor->VertexBeamStyle = ActiveVertexBeamStyle;
 	if (!ShapeActor->SetWorldPointsAndRebuild(WorldPoints, ERVDPrimitiveType::Ribbon, bSmoothSpline))
 	{
 		ShapeActor->Destroy();
@@ -692,7 +682,6 @@ FGuid URVDDrawingSubsystem::SpawnPipe(const TArray<FVector>& WorldPoints, const 
 	ShapeActor->ItemId = NewId;
 	ShapeActor->bAutoRebuildInConstruction = false;
 	ShapeActor->PipeStyle = Style;
-	ShapeActor->VertexBeamStyle = ActiveVertexBeamStyle;
 	if (!ShapeActor->SetWorldPointsAndRebuild(WorldPoints, ERVDPrimitiveType::Pipe, bSmoothSpline))
 	{
 		ShapeActor->Destroy();
@@ -734,7 +723,6 @@ FGuid URVDDrawingSubsystem::SpawnPolygon(const TArray<FVector>& WorldBoundaryPoi
 	ShapeActor->ItemId = NewId;
 	ShapeActor->bAutoRebuildInConstruction = false;
 	ShapeActor->PolygonStyle = Style;
-	ShapeActor->VertexBeamStyle = ActiveVertexBeamStyle;
 	if (!ShapeActor->SetWorldPointsAndRebuild(WorldBoundaryPoints, ERVDPrimitiveType::Polygon, false))
 	{
 		ShapeActor->Destroy();
@@ -776,7 +764,6 @@ FGuid URVDDrawingSubsystem::SpawnCircleEllipse(const FVector& WorldCenter, const
 
 	ShapeActor->ItemId = NewId;
 	ShapeActor->bAutoRebuildInConstruction = false;
-	ShapeActor->VertexBeamStyle = ActiveVertexBeamStyle;
 	if (!ShapeActor->SetCircleCenterAndRebuild(WorldCenter, Style))
 	{
 		ShapeActor->Destroy();
@@ -1225,7 +1212,6 @@ void URVDDrawingSubsystem::RefreshLivePreviewVisuals()
 
 	PreviewActor->SetActorLocation(PreviewPoints[0]);
 	PreviewActor->SetActorHiddenInGame(false);
-	PreviewActor->VertexBeamStyle = ActiveVertexBeamStyle;
 
 	float PreviewLenCm = 0.0f;
 	float PreviewAreaSqM = 0.0f;

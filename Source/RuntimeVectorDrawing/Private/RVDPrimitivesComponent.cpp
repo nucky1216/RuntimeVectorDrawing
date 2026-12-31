@@ -31,6 +31,8 @@ namespace RVDPrimCompInternal
 	static const FName Param_AnimSpeedVertical(TEXT("AnimSpeedVertical"));
 	static const FName Param_AnimSpeedHorizontal(TEXT("AnimSpeedHorizontal"));
 	static const FName Param_Brightness(TEXT("Brightness"));
+	static const FName Param_CornerBeamStrength(TEXT("CornerBeamStrength"));
+	static const FName Param_CornerBeamWidthCm(TEXT("CornerBeamWidthCm"));
 
 	static ERVDBuiltInMaterialSlot ResolvePolygonWallMaterialSlot(const ERVDPolygonWallStyle WallStyle)
 	{
@@ -46,6 +48,8 @@ namespace RVDPrimCompInternal
 			return ERVDBuiltInMaterialSlot::PolygonWallFogDotMatrix;
 		case ERVDPolygonWallStyle::EnergyCurtain:
 			return ERVDBuiltInMaterialSlot::PolygonWallEnergyCurtain;
+		case ERVDPolygonWallStyle::SmartCityBoundary:
+			return ERVDBuiltInMaterialSlot::PolygonWallCityBoundary;
 		case ERVDPolygonWallStyle::HologramScan:
 		default:
 			return ERVDBuiltInMaterialSlot::PolygonWall;
@@ -96,8 +100,8 @@ namespace RVDPrimCompInternal
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix.M_RVD_PolygonWall_FogDotMatrix");
 		case ERVDBuiltInMaterialSlot::PolygonWallEnergyCurtain:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain");
-		case ERVDBuiltInMaterialSlot::VertexBeam:
-			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_VertexBeam.M_RVD_VertexBeam");
+		case ERVDBuiltInMaterialSlot::PolygonWallCityBoundary:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CityBoundary.M_RVD_PolygonWall_CityBoundary");
 		case ERVDBuiltInMaterialSlot::POIPulseRing:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing");
 		default:
@@ -264,7 +268,9 @@ void URVDVectorMeshComponent::ApplySectionMID(
 	const float PatternMode,
 	const float DashRatio,
 	const float PatternScaleUV,
-	const float BackgroundFill)
+	const float BackgroundFill,
+	const float CornerBeamStrength,
+	const float CornerBeamWidthCm)
 {
 	UProceduralMeshComponent* MeshComp = EnsureMeshComponent();
 	if (!IsValid(MeshComp) || !IsValid(BaseMaterial))
@@ -322,6 +328,8 @@ void URVDVectorMeshComponent::ApplySectionMID(
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_AnimSpeedVertical, AnimSpeed);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_AnimSpeedHorizontal, AnimSpeed * 0.5f);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_Brightness, EmissiveStrength);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CornerBeamStrength, FMath::Max(0.0f, CornerBeamStrength));
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CornerBeamWidthCm, FMath::Clamp(CornerBeamWidthCm, 4.0f, 200.0f));
 		MeshComp->SetMaterial(SectionIndex, MID);
 	}
 	else
@@ -352,7 +360,9 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 	const float PatternMode,
 	const float DashRatio,
 	const float PatternScaleUV,
-	const float BackgroundFill)
+	const float BackgroundFill,
+	const float CornerBeamStrength,
+	const float CornerBeamWidthCm)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_VectorMeshCommitSection);
 
@@ -372,15 +382,34 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 		return false;
 	}
 
-	MeshComp->CreateMeshSection_LinearColor(
-		SectionIndex,
-		MeshData.Vertices,
-		MeshData.Triangles,
-		MeshData.Normals,
-		MeshData.UVs,
-		MeshData.VertexColors,
-		MeshData.Tangents,
-		false);
+	if (MeshData.UV1.Num() == MeshData.Vertices.Num())
+	{
+		static const TArray<FVector2D> EmptyUVs;
+		MeshComp->CreateMeshSection_LinearColor(
+			SectionIndex,
+			MeshData.Vertices,
+			MeshData.Triangles,
+			MeshData.Normals,
+			MeshData.UVs,
+			MeshData.UV1,
+			EmptyUVs,
+			EmptyUVs,
+			MeshData.VertexColors,
+			MeshData.Tangents,
+			false);
+	}
+	else
+	{
+		MeshComp->CreateMeshSection_LinearColor(
+			SectionIndex,
+			MeshData.Vertices,
+			MeshData.Triangles,
+			MeshData.Normals,
+			MeshData.UVs,
+			MeshData.VertexColors,
+			MeshData.Tangents,
+			false);
+	}
 
 	ApplySectionMID(
 		SectionIndex,
@@ -393,7 +422,9 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 		PatternMode,
 		DashRatio,
 		PatternScaleUV,
-		BackgroundFill);
+		BackgroundFill,
+		CornerBeamStrength,
+		CornerBeamWidthCm);
 	SectionTriangleCounts.Add(SectionIndex, MeshData.GetTriangleCount());
 	SectionVertexCounts.Add(SectionIndex, MeshData.Vertices.Num());
 	return true;
@@ -691,7 +722,9 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 			0.0f,
 			0.52f,
 			Style.WallPatternScale,
-			Style.WallBackgroundFill);
+			Style.WallBackgroundFill,
+			Style.bEnableCornerBeams ? Style.CornerBeamStrength : 0.0f,
+			Style.CornerBeamWidthCm);
 	}
 	else if (WallSectionIndex >= 0)
 	{
@@ -831,7 +864,9 @@ bool URVDVectorMeshComponent::BuildCircleEllipseFromLocalCenter(
 			0.0f,
 			0.52f,
 			Style.WallPatternScale,
-			Style.WallBackgroundFill);
+			Style.WallBackgroundFill,
+			0.0f,
+			32.0f);
 	}
 	else if (WallSectionIndex >= 0)
 	{
@@ -863,87 +898,6 @@ bool URVDVectorMeshComponent::BuildCircleEllipseFromLocalCenter(
 			bWantTopCap ? TEXT("+顶盖") : TEXT(""),
 			GetTotalTriangleCount(), GetTotalVertexCount(), LastLengthOrPerimeterCm * 0.01f, LastAreaSquareMeters)
 		: TEXT("失败: 圆形/椭圆无有效输出段");
-	return bAnyCommitted;
-}
-
-bool URVDVectorMeshComponent::BuildVertexBeamsFromWorldPoints(
-	const TArray<FVector>& WorldAnchorPoints,
-	const FRVDVertexBeamStyle& Style,
-	const int32 PillarSectionIndex,
-	const int32 BaseRingSectionIndex)
-{
-	if (!Style.bEnableVertexBeams || WorldAnchorPoints.IsEmpty())
-	{
-		if (PillarSectionIndex >= 0) { ClearSection(PillarSectionIndex); }
-		if (BaseRingSectionIndex >= 0) { ClearSection(BaseRingSectionIndex); }
-		return false;
-	}
-
-	TArray<FVector> LocalAnchors;
-	TransformWorldPointsToLocal(WorldAnchorPoints, LocalAnchors);
-	return BuildVertexBeamsFromLocalPoints(LocalAnchors, Style, PillarSectionIndex, BaseRingSectionIndex);
-}
-
-bool URVDVectorMeshComponent::BuildVertexBeamsFromLocalPoints(
-	const TArray<FVector>& LocalAnchorPoints,
-	const FRVDVertexBeamStyle& Style,
-	const int32 PillarSectionIndex,
-	const int32 BaseRingSectionIndex)
-{
-	if (!Style.bEnableVertexBeams || LocalAnchorPoints.IsEmpty())
-	{
-		if (PillarSectionIndex >= 0) { ClearSection(PillarSectionIndex); }
-		if (BaseRingSectionIndex >= 0) { ClearSection(BaseRingSectionIndex); }
-		return false;
-	}
-
-	FRVDMeshData PillarData;
-	FRVDMeshData BaseRingData;
-	const bool bWantBaseRing = Style.bShowBaseRing && (BaseRingSectionIndex >= 0);
-	if (!FRVDGeometryBuilder::BuildVertexBeamsMesh(LocalAnchorPoints, Style, PillarData, bWantBaseRing ? &BaseRingData : nullptr))
-	{
-		if (PillarSectionIndex >= 0) { ClearSection(PillarSectionIndex); }
-		if (BaseRingSectionIndex >= 0) { ClearSection(BaseRingSectionIndex); }
-		return false;
-	}
-
-	bool bAnyCommitted = false;
-	if (PillarSectionIndex >= 0 && PillarData.IsValidMesh())
-	{
-		UMaterialInterface* BeamMat = ResolveMaterialForSlot(Style.CustomBeamMaterial, ERVDBuiltInMaterialSlot::VertexBeam);
-		bAnyCommitted |= CommitMeshDataToSection(
-			PillarData,
-			PillarSectionIndex,
-			BeamMat,
-			Style.BeamColor,
-			Style.EmissiveStrength,
-			Style.Opacity,
-			Style.AnimSpeed,
-			Style.GradientPower);
-	}
-	else if (PillarSectionIndex >= 0)
-	{
-		ClearSection(PillarSectionIndex);
-	}
-
-	if (bWantBaseRing && BaseRingData.IsValidMesh())
-	{
-		UMaterialInterface* RingMat = LoadBuiltInMaterial(ERVDBuiltInMaterialSlot::POIPulseRing);
-		bAnyCommitted |= CommitMeshDataToSection(
-			BaseRingData,
-			BaseRingSectionIndex,
-			RingMat,
-			Style.BeamColor,
-			Style.EmissiveStrength * 1.15f,
-			FMath::Clamp(Style.Opacity * 1.05f, 0.1f, 1.0f),
-			FMath::Max(0.25f, FMath::Abs(Style.AnimSpeed) * 0.85f),
-			1.0f);
-	}
-	else if (BaseRingSectionIndex >= 0)
-	{
-		ClearSection(BaseRingSectionIndex);
-	}
-
 	return bAnyCommitted;
 }
 

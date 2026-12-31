@@ -2,7 +2,7 @@
 
 `RuntimeVectorDrawing` 是一个**零业务耦合、可跨项目直接移植**的 Unreal Engine 5.3 运行时与编辑期 3D 矢量标绘插件。
 
-插件内置五大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形**、**圆形/椭圆形/空心环 3D 雷达围栏区域**，同时支持**顶点/拐点竖向全息光束**、**16 套零贴图依赖抗闪烁程序化材质 + 关键字索引 `DataTable`（20 条预设）**、**按当前图元类型自动显隐参数的 Details 面板**、**零入侵运行时鼠标绘制与独立编辑器调试台**，以及**零第三方依赖的 UE 原生 JSON 快速几何生成接口**。
+插件内置五大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形（含纯墙面材质拐角光柱与智慧城市光针边界复刻）**、**圆形/椭圆形/空心环 3D 雷达围栏区域**，同时提供**16 套零贴图依赖抗闪烁程序化材质 + 关键字索引 `DataTable`（20 条预设）**、**按当前图元类型自动显隐参数的 Details 面板**、**零入侵运行时鼠标绘制与独立编辑器调试台**，以及**零第三方依赖的 UE 原生 JSON + 可选反射桥接接口**。
 
 > **完整接口与 JSON 协议示例文档**：请查阅 [Docs/API与JSON接口示例手册.md](Docs/API与JSON接口示例手册.md)（包含全部 5 类图元 JSON Schema、C++ 原生 `FJsonObject` 零拷贝重载、蓝图连线及第三方 JSON 插件 1 行桥接示范）。
 
@@ -14,9 +14,8 @@
 | :--- | :--- | :--- |
 | **无折叠条带线（Ribbon）** | 基于 UE 5.3 内置 **Clipper2 扫描线偏移 + 约束 Delaunay 三角化（CDT）** 与**极坐标扇区拐角 UV 展开**，按任意宽度自动计算拐角折叠交点并剪除自交环（含 30° 发卡弯与“8 字形”全局自交），同时保证 90°/锐角弯道内外缘流光连贯无斜拉畸变；支持中心折线倒圆角、4 种内置线型（流光箭头 / 矩形虚线 / 圆点虚线 / 纯实线）及末端一体化箭头 | 车辆 OD 轨迹线、导航路线、动态流向走廊、虚线引导带、高亮边框 |
 | **3D 管道线（Pipe）** | **拐角自适应 3D 圆弧倒角（Fillet）** + **Bishop 平行传输标架（Parallel Transport）** 消除垂直爬升与空间弯管的万向锁拧麻花；内置 Fresnel 脉冲管壁与双螺旋 DNA 流光管道材质 | 地下综合管廊、能源/电力管线、3D 空间导管、立体流光连线 |
-| **多边形面 / 3D 围墙（Polygon）** | **Clipper2 `PolygonsUnion` 自交净化 + CDT 三角化**，凹多边形与自交“蝴蝶结”均可稳定成面；自动输出精确**净面积（m²）与周长（cm）**；支持**垂直拉伸 3D 围墙/6 套程序化光幕材质**、**顶部封闭盖板**、纯电子围栏模式与闭合高光边框 | 区域框选、电子光幕围栏、3D 建筑体块、规划地块高亮、拥堵热区 |
-| **圆形 / 椭圆 / 环形区域（CircleEllipse）** | 支持**正圆 / 任意偏航角椭圆 / 空心圆环（`InnerHoleRadiusRatio`）**，支持**极坐标旋转雷达扫描底面（`RadarSweep`）**或科技网格填充（`TechGrid`），完整复用 **6 套 3D 全息围墙光幕、顶部封盖与无折叠闭合边框**，外墙与内孔墙自动法线朝外 | 雷达探测圈、禁飞/警戒区、电子围栏环、覆盖半径热区 |
-| **顶点竖向全息光束（VertexBeams）** | 适用于全部 4 类矢量图形的单 Mesh 合批竖向全息光束柱 + 可选贴地脉冲底环；支持按 `AllVertices / EndpointsOnly / CornersOnly / CenterOnly` 精准安放，零额外 Actor/组件开销 | 路线起终点/拐点立柱信标、围栏角柱光束、区域中心定位柱 |
+| **多边形面 / 3D 围墙（Polygon）** | **Clipper2 `PolygonsUnion` 自交净化 + CDT 三角化**，凹多边形与自交“蝴蝶结”均可稳定成面；自动输出精确**净面积（m²）与周长（cm）**；支持**垂直拉伸 3D 围墙 / 7 套程序化光幕材质**（含 **UV1 真实拐角物理距离驱动的纯材质拐角垂直光柱** 与 **智慧城市光针边界 1:1 复刻材质 `SmartCityBoundary`**，不在线/点上实例化任何额外光柱几何体）、**顶部封闭盖板**与无折叠高光边框 | 区域框选、智慧城市光针边界、电子光幕围栏、3D 建筑体块、拥堵热区 |
+| **圆形 / 椭圆 / 环形区域（CircleEllipse）** | 支持**正圆 / 任意偏航角椭圆 / 空心圆环（`InnerHoleRadiusRatio`）**，支持**极坐标旋转雷达扫描底面（`RadarSweep`）**或科技网格填充（`TechGrid`），完整复用 **7 套 3D 全息围墙光幕、顶部封盖与无折叠闭合边框**（平滑圆墙自动屏蔽多边形拐角光柱） | 雷达探测圈、禁飞/警戒区、电子围栏环、覆盖半径热区 |
 | **POI 点位图标（POI）** | 地面 SDF 雷达脉冲波纹圆盘 + 竖向导引柱 + 屏幕/编辑器 3D 双态自适应图标标题标牌，零蓝图依赖开箱即显，支持点击回调 | 兴趣点标注、交通枢纽标牌、事件告警信标 |
 | **16 套内置材质 + 关键字 DataTable** | 内置 16 套 `MTP_AfterDOF` 抗闪烁程序化材质，并汇总至 **`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`**（20 条中英文关键字预设），支持按关键字（如 `雷达`、`蜂窝`、`激光`、`光束`、`警示`）模糊检索与一键换肤 | 快捷换肤、业务数据映射样式、策划无代码配置 |
 | **标准 JSON + 可选结构体桥接** | 基于 UE 5.3 原生 `Json` / `JsonUtilities`（**零第三方依赖**），提供 `URVDJsonBlueprintLibrary`：支持标准 JSON 字符串单体/批量/热更新/导出、C++ 原生 `FJsonObject` 零拷贝重载，以及**零依赖反射可选桥接**（宿主装有 `JsonLibrary` 时蓝图可直接连入 `FJsonLibraryObject`/`List`，未装项目亦 100% 直接编过） | 后端/算法推送矢量数据、自动化剧本生成、跨系统联动渲染 |
@@ -81,10 +80,10 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
 1. **独立调试台**：主菜单 **`Tools -> RVD 矢量预览调试台`**：
    - 一键在当前视口前方生成 **条带 / 3D 管道 / 围栏多边形 / 圆形雷达区 / POI** 预览 Actor；
    - 一键开启全部编辑器视口 `Realtime` 实时动效（非 PIE 下直接看流光、旋转雷达与竖向光束）；
-   - 8 套几何预设快切（90° 直角 / 30° 发卡弯 / S 曲线 / 闭合环 / 自交 8 字面 / 3D 围栏+顶盖 / **圆形雷达区 / 椭圆能量围栏**）、4 种条带线型、6 套围墙光幕、一键开关顶点光束、一键复制当前图元标准 JSON 示例；
-   - **材质预设关键字检索栏**：直接输入 `雷达`、`蜂窝`、`激光`、`光束`、`警示`、`螺旋`、`幕帘` 等关键字实时过滤并一键换肤。
+   - 8 套几何预设快切（90° 直角 / 30° 发卡弯 / S 曲线 / 闭合环 / 自交 8 字面 / 3D 围栏+顶盖 / **圆形雷达区 / 椭圆能量围栏**）、4 种条带线型、**7 套围墙光幕（含 `墙体:城市光针(复刻)`）**、一键开关多边形墙角光柱、一键复制当前图元标准 JSON 示例；
+   - **材质预设关键字检索栏**：直接输入 `智慧城市`、`光针`、`雷达`、`蜂窝`、`激光`、`警示`、`螺旋`、`幕帘` 等关键字实时过滤并一键换肤。
 2. **Actor Details 面板按类型智能显隐**：
-   - 选中 `ARVDVectorShapeActor` 后，切换 `ShapeType`（`Ribbon / Pipe / Polygon / CircleEllipse`）会即时隐藏所有无关样式分组、`CenterSpline`（圆形/椭圆态）与子模式关闭项（如关闭顶点光束、围墙高度为 0、正圆态下的短轴与旋转角、非虚线模式的 `DashRatio` 等），保持面板干净无干扰。
+   - 选中 `ARVDVectorShapeActor` 后，切换 `ShapeType`（`Ribbon / Pipe / Polygon / CircleEllipse`）会即时隐藏所有无关样式分组、`CenterSpline`（圆形/椭圆态）与子模式关闭项（如围墙高度为 0 时的围墙与墙角光柱参数、正圆态下的短轴与旋转角、非虚线模式的 `DashRatio` 等），保持面板干净无干扰。
 
 ---
 
@@ -110,9 +109,9 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
 > - **坐标格式**：支持 `[x, y, z]` 数组（省略 `z` 默认 `0`）或 `{"x": 0, "y": 0, "z": 0}` 对象；
 > - **颜色格式**：支持 Hex 字符串 `"#38BDF8FF"` / `"#38BDF8"`、浮点数组 `[0.2, 0.8, 1.0, 0.9]`、整数数组 `[56, 189, 248, 255]` 或 `{"r":..., "g":..., "b":..., "a":...}`；
 > - **一键关键字换肤**：任意矢量对象传入 `"materialPreset": "Ribbon_LaserPulse"` 或中文关键字 `"materialKeyword": "蜂窝"`，自动查询 `DT_RVD_MaterialPresets` 并套用对应材质（同时保留 JSON 中显式覆盖的颜色和尺寸）；
-> - **顶点光束**：传入 `"vertexBeams": true` 快速开启默认光束，或传入对象精细配置高度、半径、颜色、放置策略（`AllVertices / EndpointsOnly / CornersOnly / CenterOnly`）和底座脉冲环。
+> - **多边形墙角垂直光柱**：仅在多边形围墙材质上基于 `UV1` 真实拐角物理距离表现（不在线/点/圆上生成实体圆柱），在 `polygon` 的 `style` 中通过 `"cornerBeams": true`、`"cornerBeamStrength": 1.85`、`"cornerBeamWidthCm": 42` 调节。
 
-#### 示例 1：带顶点光束的激光流光宽条带（Ribbon）
+#### 示例 1：激光流光宽条带（Ribbon）
 ```json
 {
   "type": "ribbon",
@@ -126,19 +125,11 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
     "endArrow": true,
     "color": "#38BDF8FF",
     "animSpeed": 0.75
-  },
-  "vertexBeams": {
-    "enabled": true,
-    "placement": "AllVertices",
-    "heightCm": 340,
-    "radiusCm": 20,
-    "color": "#7DD3FCFF",
-    "showBaseRing": true
   }
 }
 ```
 
-#### 示例 2：椭圆形雷达扫描 + 光柱幕帘围墙 + 中心光束（Ellipse / Circle）
+#### 示例 2：椭圆形雷达扫描 + 光柱幕帘围墙（Ellipse / Circle）
 ```json
 {
   "type": "ellipse",
@@ -156,40 +147,27 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
     "topCap": false,
     "wallStyle": "EnergyCurtain",
     "wallColor": "#2DD4BFD8"
-  },
-  "vertexBeams": {
-    "enabled": true,
-    "placement": "CenterOnly",
-    "heightCm": 480,
-    "color": "#5EEAD4FF"
   }
 }
 ```
-> 若绘制正圆，只需将 `"type"` 设为 `"circle"` 并填 `"radiusCm": 450`；若绘制空心环带区域，设置 `"innerHoleRatio": 0.45`（范围 `0 ~ 0.95`）即可。
+> 若绘制正圆，只需将 `"type"` 设为 `"circle"` 并填 `"radiusCm": 450`；若绘制空心环带区域，设置 `"innerHoleRatio": 0.45`（范围 `0 ~ 0.92`）即可。
 
-#### 示例 3：六边蜂窝护盾 3D 围墙 + 顶盖 + 全顶点光束多边形（Polygon）
+#### 示例 3：智慧城市光针边界多边形围墙（Polygon，纯材质拐角垂直光柱）
 ```json
 {
   "type": "polygon",
   "points": [[0, 0, 50], [900, 0, 50], [900, 620, 50], [460, 620, 50], [460, 980, 50], [0, 980, 50]],
   "style": {
-    "groundFill": true,
-    "fillStyle": "TechGrid",
-    "fillColor": "#1E88E580",
-    "wallHeightCm": 260,
-    "topCap": true,
-    "wallStyle": "HexEnergyShield",
-    "wallColor": "#22D3EED8",
-    "wallPatternScale": 1.2,
-    "drawOutline": true,
-    "outlineWidthCm": 22
-  },
-  "vertexBeams": {
-    "enabled": true,
-    "placement": "AllVertices",
-    "heightCm": 420,
-    "radiusCm": 20,
-    "showBaseRing": true
+    "groundFill": false,
+    "wallHeightCm": 380,
+    "topCap": false,
+    "wallStyle": "SmartCityBoundary",
+    "wallColor": "#1AC7FFEB",
+    "wallScanSpeed": 0.0,
+    "cornerBeams": true,
+    "cornerBeamStrength": 1.85,
+    "cornerBeamWidthCm": 42,
+    "drawOutline": false
   }
 }
 ```
@@ -202,8 +180,7 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
     "smoothSpline": true,
     "points": [[0, 0, 60], [600, 0, 120], [1100, 550, 260], [1600, 550, 60]],
     "materialPreset": "Pipe_DoubleHelix",
-    "style": { "radiusCm": 36, "color": "#22D3EEFF", "animSpeed": 0.85 },
-    "vertexBeams": { "enabled": true, "placement": "EndpointsOnly", "heightCm": 360 }
+    "style": { "radiusCm": 36, "color": "#22D3EEFF", "animSpeed": 0.85 }
   },
   {
     "type": "poi",
@@ -268,7 +245,7 @@ void SpawnViaNativeJson(const UObject* WorldContext)
 | **3D围墙** | `M_RVD_PolygonWall_CrossGrid` | `Wall_CrossGrid` | 网格、双层、视差、十字、科技、cross、grid |
 | **3D围墙** | `M_RVD_PolygonWall_FogDotMatrix` | `Wall_FogDotMatrix` | 柔雾、波点、点阵、洁净、都市、fog、dots |
 | **3D围墙** | `M_RVD_PolygonWall_EnergyCurtain` | `Wall_EnergyCurtain` | 光柱、幕帘、光雨、垂直、curtain、beam |
-| **顶点光束** | `M_RVD_VertexBeam` | `Beam_HoloPillar` | 光束、光柱、顶点、拐点、信标、beam、pillar |
+| **3D围墙** | `M_RVD_PolygonWall_CityBoundary` | `Wall_SmartCityBoundary` | 智慧城市、边界、光针、光柱、霓虹、city、spire |
 | **POI** | `M_RVD_POIPulseRing` | `POI_RadarPulse` | POI、点位、锚点、脉冲、波纹、雷达 |
 
 ### 一键重新烘焙全部 16 套材质与预设 DataTable
@@ -282,10 +259,10 @@ void SpawnViaNativeJson(const UObject* WorldContext)
 ## 5. 性能设计、可观测埋点与自动化测试
 
 - **空闲零 Tick**：`URVDDrawingSubsystem::IsTickable()` 仅在激活鼠标绘制时返回 `true`；`ARVDVectorShapeActor`、`ARVDPOIActor` 与 `URVDVectorMeshComponent` 默认 `bCanEverTick = false`，全部动效纯 GPU 执行。
-- **单 Mesh 合批 + MID 缓存复用**：同一图元的全部顶点光束柱合批至单一 `Section 4`，底座脉冲环合批至 `Section 5`，所有 Section 按槽位复用 `UMaterialInstanceDynamic` 且始终以 `bCreateCollision = false` 提交避免 Chaos 重建卡顿。
-- **Unreal Insights 埋点**：`RVD_BuildRibbonMesh`、`RVD_BuildPipeMesh`、`RVD_BuildPolygonMesh`、`RVD_BuildCircleEllipseMesh`、`RVD_BuildVertexBeamsMesh`、`RVD_VectorMeshCommitSection`、`RVD_DrawingSubsystemPreviewTick`。
+- **零实体光柱开销 + MID 缓存复用**：多边形拐角垂直光柱完全通过墙面 `UV1` 在单层围墙 Shader 内完成（零额外光柱几何体/Section），所有 Section 按槽位复用 `UMaterialInstanceDynamic` 且始终以 `bCreateCollision = false` 提交避免 Chaos 重建卡顿。
+- **Unreal Insights 埋点**：`RVD_BuildRibbonMesh`、`RVD_BuildPipeMesh`、`RVD_BuildPolygonMesh`、`RVD_BuildCircleEllipseMesh`、`RVD_VectorMeshCommitSection`、`RVD_DrawingSubsystemPreviewTick`。
 - **自动化测试回归（11 项全链路用例）**：
   ```powershell
   & "<UE_5.3_DIR>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectPath>.uproject" -ExecCmds="Automation RunTests RuntimeVectorDrawing; Quit" -unattended -nop4 -nosplash -NullRHI
   ```
-  覆盖：发卡弯无折叠、90°/锐角拐角极坐标连续 UV、圆角与虚线、3D 管道外法线、凹/自交多边形、3D 围墙与顶盖、**圆形/旋转空心椭圆/极坐标雷达 UV/批量顶点光束**、运行时绘制生命周期、**16 套材质 + `DT_RVD_MaterialPresets`（20 行）关键字检索**、**8 套编辑器预设 + 6 套围墙风格**，以及 **原生 JSON 预校验/单体生成/批量生成/原地热更新/C++ 零拷贝/全量导出**。
+  覆盖：发卡弯无折叠、90°/锐角拐角极坐标连续 UV、圆角与虚线、3D 管道外法线、凹/自交多边形、3D 围墙与顶盖、**圆形/旋转空心椭圆/极坐标雷达 UV/多边形墙体 UV1 真实拐角距离与共线点防误出光柱**、运行时绘制生命周期、**16 套材质 + `DT_RVD_MaterialPresets`（20 行）关键字检索**、**8 套编辑器预设 + 7 套围墙风格（含 `SmartCityBoundary`）**，以及 **原生 JSON 预校验/单体生成/批量生成/原地热更新/C++ 零拷贝/零依赖反射可选桥接/全量导出**。

@@ -130,12 +130,6 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RVD|Style", meta = (DisplayName = "获取当前圆形/椭圆绘制样式"))
 	const FRVDCircleStyle& GetActiveCircleStyle() const { return ActiveCircleStyle; }
 
-	UFUNCTION(BlueprintCallable, Category = "RVD|Style", meta = (DisplayName = "设置当前顶点光束样式"))
-	void SetActiveVertexBeamStyle(const FRVDVertexBeamStyle& InStyle);
-
-	UFUNCTION(BlueprintPure, Category = "RVD|Style", meta = (DisplayName = "获取当前顶点光束样式"))
-	const FRVDVertexBeamStyle& GetActiveVertexBeamStyle() const { return ActiveVertexBeamStyle; }
-
 	UFUNCTION(BlueprintCallable, Category = "RVD|Style", meta = (DisplayName = "设置当前POI绘制样式"))
 	void SetActivePOIStyle(const FRVDPOIStyle& InStyle);
 
@@ -225,7 +219,6 @@ private:
 	FRVDPipeStyle ActivePipeStyle;
 	FRVDPolygonStyle ActivePolygonStyle;
 	FRVDCircleStyle ActiveCircleStyle;
-	FRVDVertexBeamStyle ActiveVertexBeamStyle;
 	FRVDPOIStyle ActivePOIStyle;
 
 	/** 当前绘制会话中已确认落下的世界坐标点 */

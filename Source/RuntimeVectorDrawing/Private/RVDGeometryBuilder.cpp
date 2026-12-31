@@ -2376,20 +2376,83 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 				return;
 			}
 
+			// 预计算每条有效边的长度与方向，识别真实拐角顶点（转角 > ~5°，避免直边上的共线细分点误出光柱）
+			TArray<double> EdgeLens;
+			TArray<FVector2d> EdgeDirs;
+			EdgeLens.SetNumZeroed(N);
+			EdgeDirs.SetNum(N);
+			for (int32 i = 0; i < N; ++i)
+			{
+				const FVector2d Edge2D = RingVerts[(i + 1) % N] - RingVerts[i];
+				EdgeLens[i] = Edge2D.Length();
+				EdgeDirs[i] = (EdgeLens[i] > 1e-4) ? (Edge2D / EdgeLens[i]) : FVector2d(1.0, 0.0);
+			}
+
+			TArray<bool> bIsTrueCorner;
+			bIsTrueCorner.Init(false, N);
+			int32 TrueCornerCount = 0;
+			for (int32 i = 0; i < N; ++i)
+			{
+				const int32 PrevIdx = (i + N - 1) % N;
+				if (EdgeLens[PrevIdx] <= 1e-3 || EdgeLens[i] <= 1e-3)
+				{
+					continue;
+				}
+				const double DirDot = FVector2d::DotProduct(EdgeDirs[PrevIdx], EdgeDirs[i]);
+				if (DirDot < 0.996) // 转角 > ~5.1° 视为真实多边形拐角
+				{
+					bIsTrueCorner[i] = true;
+					++TrueCornerCount;
+				}
+			}
+			if (TrueCornerCount == 0)
+			{
+				bIsTrueCorner.Init(true, N);
+			}
+
+			// 预计算每个顶点沿轮廓距“前一个真实拐角”与“后一个真实拐角”的精确物理距离（cm）
+			TArray<double> DistFromPrevCorner;
+			TArray<double> DistToNextCorner;
+			DistFromPrevCorner.SetNumZeroed(N);
+			DistToNextCorner.SetNumZeroed(N);
+			for (int32 i = 0; i < N; ++i)
+			{
+				double BackDist = 0.0;
+				int32 Cur = i;
+				for (int32 Step = 0; Step < N && !bIsTrueCorner[Cur]; ++Step)
+				{
+					const int32 Prev = (Cur + N - 1) % N;
+					BackDist += EdgeLens[Prev];
+					Cur = Prev;
+				}
+				DistFromPrevCorner[i] = BackDist;
+
+				double FwdDist = 0.0;
+				Cur = i;
+				for (int32 Step = 0; Step < N && !bIsTrueCorner[Cur]; ++Step)
+				{
+					FwdDist += EdgeLens[Cur];
+					Cur = (Cur + 1) % N;
+				}
+				DistToNextCorner[i] = FwdDist;
+			}
+
 			double AccumPerim = 0.0;
 			OutOptionalWallMeshData->Vertices.Reserve(OutOptionalWallMeshData->Vertices.Num() + N * 4);
 			OutOptionalWallMeshData->Normals.Reserve(OutOptionalWallMeshData->Normals.Num() + N * 4);
 			OutOptionalWallMeshData->UVs.Reserve(OutOptionalWallMeshData->UVs.Num() + N * 4);
+			OutOptionalWallMeshData->UV1.Reserve(OutOptionalWallMeshData->UV1.Num() + N * 4);
 			OutOptionalWallMeshData->VertexColors.Reserve(OutOptionalWallMeshData->VertexColors.Num() + N * 4);
 			OutOptionalWallMeshData->Tangents.Reserve(OutOptionalWallMeshData->Tangents.Num() + N * 4);
 			OutOptionalWallMeshData->Triangles.Reserve(OutOptionalWallMeshData->Triangles.Num() + N * 6);
 
 			for (int32 i = 0; i < N; ++i)
 			{
+				const int32 NextIdx = (i + 1) % N;
 				const FVector2d& A2 = RingVerts[i];
-				const FVector2d& B2 = RingVerts[(i + 1) % N];
+				const FVector2d& B2 = RingVerts[NextIdx];
 				const FVector2d Edge2D = B2 - A2;
-				const double SegLen = Edge2D.Length();
+				const double SegLen = EdgeLens[i];
 				if (SegLen <= 1e-3)
 				{
 					continue;
@@ -2411,6 +2474,12 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 				const float U1 = static_cast<float>((AccumPerim + SegLen) / SafeTileCm);
 				AccumPerim += SegLen;
 
+				// UV1.x = 距前真实拐角物理距离(cm), UV1.y = 距后真实拐角物理距离(cm)
+				const float CornerLeftAtA = static_cast<float>(DistFromPrevCorner[i]);
+				const float CornerRightAtA = static_cast<float>(SegLen + DistToNextCorner[NextIdx]);
+				const float CornerLeftAtB = static_cast<float>(DistFromPrevCorner[i] + SegLen);
+				const float CornerRightAtB = static_cast<float>(DistToNextCorner[NextIdx]);
+
 				const int32 Base = OutOptionalWallMeshData->Vertices.Num();
 				OutOptionalWallMeshData->Vertices.Add(BotA); // Base + 0
 				OutOptionalWallMeshData->Vertices.Add(BotB); // Base + 1
@@ -2426,6 +2495,11 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 				OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 0.0f));
 				OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 1.0f));
 				OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 1.0f));
+
+				OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtA, CornerRightAtA));
+				OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtB, CornerRightAtB));
+				OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtB, CornerRightAtB));
+				OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtA, CornerRightAtA));
 
 				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
 				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
@@ -2822,6 +2896,13 @@ bool FRVDGeometryBuilder::BuildCircleEllipseMesh(
 				OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 1.0f));
 				OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 1.0f));
 
+				// 平滑圆形/椭圆曲面墙体无尖锐拐角，UV1 写入大值确保绝不误触发多边形拐角光柱
+				static const FVector2D NoCornerDistUV1(99999.0f, 99999.0f);
+				OutOptionalWallMeshData->UV1.Add(NoCornerDistUV1);
+				OutOptionalWallMeshData->UV1.Add(NoCornerDistUV1);
+				OutOptionalWallMeshData->UV1.Add(NoCornerDistUV1);
+				OutOptionalWallMeshData->UV1.Add(NoCornerDistUV1);
+
 				auto EmitWallTri = [&](const int32 IA, const int32 IB, const int32 IC)
 				{
 					const FVector FrontN = FVector::CrossProduct(
@@ -2890,200 +2971,4 @@ bool FRVDGeometryBuilder::BuildCircleEllipseMesh(
 		|| (OutOptionalOutlineMeshData && OutOptionalOutlineMeshData->IsValidMesh());
 	OutFillMeshData.bSucceeded = bAnyValid;
 	return bAnyValid;
-}
-
-bool FRVDGeometryBuilder::BuildVertexBeamsMesh(
-	TConstArrayView<FVector> AnchorPoints,
-	const FRVDVertexBeamStyle& Style,
-	FRVDMeshData& OutPillarsMeshData,
-	FRVDMeshData* OutOptionalBaseRingsMeshData)
-{
-	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_BuildVertexBeamsMesh);
-
-	OutPillarsMeshData.Reset();
-	if (OutOptionalBaseRingsMeshData)
-	{
-		OutOptionalBaseRingsMeshData->Reset();
-	}
-
-	if (!Style.bEnableVertexBeams || AnchorPoints.IsEmpty())
-	{
-		return false;
-	}
-
-	const double H = FMath::Max(20.0, static_cast<double>(Style.BeamHeightCm));
-	const double R0 = FMath::Max(3.0, static_cast<double>(Style.BeamRadiusCm));
-	const double R1 = FMath::Max(1.0, R0 * FMath::Clamp(static_cast<double>(Style.BeamTopRadiusRatio), 0.15, 2.5));
-	const int32 Segs = FMath::Clamp(Style.BeamRadialSegments, 6, 24);
-	const double RingHalfSize = R0 * FMath::Clamp(static_cast<double>(Style.BaseRingRadiusMultiplier), 1.2, 6.0);
-
-	// 过滤过于重合的锚点（间距 < 5cm 去重）
-	TArray<FVector> UniqueAnchors;
-	UniqueAnchors.Reserve(AnchorPoints.Num());
-	for (const FVector& P : AnchorPoints)
-	{
-		bool bDup = false;
-		for (const FVector& Existing : UniqueAnchors)
-		{
-			if (FVector::DistSquared(Existing, P) < 25.0)
-			{
-				bDup = true;
-				break;
-			}
-		}
-		if (!bDup)
-		{
-			UniqueAnchors.Add(P);
-		}
-	}
-
-	if (UniqueAnchors.IsEmpty())
-	{
-		return false;
-	}
-
-	const int32 VertsPerPillar = (Segs + 1) * 2;
-	OutPillarsMeshData.Vertices.Reserve(UniqueAnchors.Num() * VertsPerPillar);
-	OutPillarsMeshData.Normals.Reserve(UniqueAnchors.Num() * VertsPerPillar);
-	OutPillarsMeshData.UVs.Reserve(UniqueAnchors.Num() * VertsPerPillar);
-	OutPillarsMeshData.VertexColors.Reserve(UniqueAnchors.Num() * VertsPerPillar);
-	OutPillarsMeshData.Tangents.Reserve(UniqueAnchors.Num() * VertsPerPillar);
-	OutPillarsMeshData.Triangles.Reserve(UniqueAnchors.Num() * Segs * 6);
-
-	if (Style.bShowBaseRing && OutOptionalBaseRingsMeshData)
-	{
-		OutOptionalBaseRingsMeshData->Vertices.Reserve(UniqueAnchors.Num() * 4);
-		OutOptionalBaseRingsMeshData->Normals.Reserve(UniqueAnchors.Num() * 4);
-		OutOptionalBaseRingsMeshData->UVs.Reserve(UniqueAnchors.Num() * 4);
-		OutOptionalBaseRingsMeshData->VertexColors.Reserve(UniqueAnchors.Num() * 4);
-		OutOptionalBaseRingsMeshData->Tangents.Reserve(UniqueAnchors.Num() * 4);
-		OutOptionalBaseRingsMeshData->Triangles.Reserve(UniqueAnchors.Num() * 6);
-	}
-
-	// 斜面法线倾斜分量（底半径 R0 -> 顶半径 R1）
-	const double SlopeLen = FMath::Sqrt(H * H + (R0 - R1) * (R0 - R1));
-	const double RadialNormScale = H / FMath::Max(1e-4, SlopeLen);
-	const double UpNormScale = (R0 - R1) / FMath::Max(1e-4, SlopeLen);
-
-	for (const FVector& Anchor : UniqueAnchors)
-	{
-		const int32 BaseIdx = OutPillarsMeshData.Vertices.Num();
-		for (int32 s = 0; s <= Segs; ++s)
-		{
-			const double U = static_cast<double>(s) / static_cast<double>(Segs);
-			const double Angle = U * UE_DOUBLE_TWO_PI;
-			const double CosA = FMath::Cos(Angle);
-			const double SinA = FMath::Sin(Angle);
-
-			const FVector RadialDir(CosA, SinA, 0.0);
-			const FVector OutN = (RadialDir * RadialNormScale + FVector::UpVector * UpNormScale).GetSafeNormal();
-			const FProcMeshTangent Tan(FVector(-SinA, CosA, 0.0), false);
-
-			// 底圈顶点 (UV.y = 0)
-			OutPillarsMeshData.Vertices.Add(Anchor + RadialDir * R0 + FVector(0.0, 0.0, 2.0));
-			OutPillarsMeshData.Normals.Add(OutN);
-			OutPillarsMeshData.UVs.Add(FVector2D(static_cast<float>(U), 0.0f));
-			OutPillarsMeshData.VertexColors.Add(Style.BeamColor);
-			OutPillarsMeshData.Tangents.Add(Tan);
-
-			// 顶圈顶点 (UV.y = 1)
-			OutPillarsMeshData.Vertices.Add(Anchor + RadialDir * R1 + FVector(0.0, 0.0, 2.0 + H));
-			OutPillarsMeshData.Normals.Add(OutN);
-			OutPillarsMeshData.UVs.Add(FVector2D(static_cast<float>(U), 1.0f));
-			OutPillarsMeshData.VertexColors.Add(Style.BeamColor);
-			OutPillarsMeshData.Tangents.Add(Tan);
-		}
-
-		for (int32 s = 0; s < Segs; ++s)
-		{
-			const int32 B0 = BaseIdx + s * 2;
-			const int32 T0 = B0 + 1;
-			const int32 B1 = BaseIdx + (s + 1) * 2;
-			const int32 T1 = B1 + 1;
-
-			const FVector AvgN = (OutPillarsMeshData.Normals[B0] + OutPillarsMeshData.Normals[B1]).GetSafeNormal();
-			auto EmitBeamTri = [&](const int32 IA, const int32 IB, const int32 IC)
-			{
-				const FVector FrontN = FVector::CrossProduct(
-					OutPillarsMeshData.Vertices[IC] - OutPillarsMeshData.Vertices[IA],
-					OutPillarsMeshData.Vertices[IB] - OutPillarsMeshData.Vertices[IA]);
-				if (FVector::DotProduct(FrontN, AvgN) >= 0.0)
-				{
-					OutPillarsMeshData.Triangles.Add(IA);
-					OutPillarsMeshData.Triangles.Add(IB);
-					OutPillarsMeshData.Triangles.Add(IC);
-				}
-				else
-				{
-					OutPillarsMeshData.Triangles.Add(IA);
-					OutPillarsMeshData.Triangles.Add(IC);
-					OutPillarsMeshData.Triangles.Add(IB);
-				}
-			};
-
-			EmitBeamTri(B0, T1, B1);
-			EmitBeamTri(B0, T0, T1);
-		}
-
-		// 可选底部接地脉冲光环圆盘（单个 Quad 贴 M_RVD_POIPulseRing，抬升 +4.5cm 防与条带共面）
-		if (Style.bShowBaseRing && OutOptionalBaseRingsMeshData)
-		{
-			const int32 RBase = OutOptionalBaseRingsMeshData->Vertices.Num();
-			const double RingZ = Anchor.Z + 4.5;
-			const FProcMeshTangent RingTan(FVector::ForwardVector, false);
-
-			OutOptionalBaseRingsMeshData->Vertices.Add(FVector(Anchor.X - RingHalfSize, Anchor.Y - RingHalfSize, RingZ));
-			OutOptionalBaseRingsMeshData->Vertices.Add(FVector(Anchor.X + RingHalfSize, Anchor.Y - RingHalfSize, RingZ));
-			OutOptionalBaseRingsMeshData->Vertices.Add(FVector(Anchor.X + RingHalfSize, Anchor.Y + RingHalfSize, RingZ));
-			OutOptionalBaseRingsMeshData->Vertices.Add(FVector(Anchor.X - RingHalfSize, Anchor.Y + RingHalfSize, RingZ));
-
-			OutOptionalBaseRingsMeshData->UVs.Add(FVector2D(0.0f, 0.0f));
-			OutOptionalBaseRingsMeshData->UVs.Add(FVector2D(1.0f, 0.0f));
-			OutOptionalBaseRingsMeshData->UVs.Add(FVector2D(1.0f, 1.0f));
-			OutOptionalBaseRingsMeshData->UVs.Add(FVector2D(0.0f, 1.0f));
-
-			for (int32 k = 0; k < 4; ++k)
-			{
-				OutOptionalBaseRingsMeshData->Normals.Add(FVector::UpVector);
-				OutOptionalBaseRingsMeshData->VertexColors.Add(Style.BeamColor);
-				OutOptionalBaseRingsMeshData->Tangents.Add(RingTan);
-			}
-
-			// 确保正面法线严格朝 +Z
-			const FVector TestFront = FVector::CrossProduct(
-				OutOptionalBaseRingsMeshData->Vertices[RBase + 2] - OutOptionalBaseRingsMeshData->Vertices[RBase + 0],
-				OutOptionalBaseRingsMeshData->Vertices[RBase + 1] - OutOptionalBaseRingsMeshData->Vertices[RBase + 0]);
-			if (TestFront.Z >= 0.0)
-			{
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 0);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 1);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 2);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 0);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 2);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 3);
-			}
-			else
-			{
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 0);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 2);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 1);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 0);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 3);
-				OutOptionalBaseRingsMeshData->Triangles.Add(RBase + 2);
-			}
-		}
-	}
-
-	OutPillarsMeshData.InputPointCount = UniqueAnchors.Num();
-	OutPillarsMeshData.ProcessedPointCount = UniqueAnchors.Num();
-	OutPillarsMeshData.bSucceeded = (OutPillarsMeshData.Vertices.Num() >= 3 && OutPillarsMeshData.Triangles.Num() >= 3);
-
-	if (OutOptionalBaseRingsMeshData)
-	{
-		OutOptionalBaseRingsMeshData->InputPointCount = UniqueAnchors.Num();
-		OutOptionalBaseRingsMeshData->ProcessedPointCount = UniqueAnchors.Num();
-		OutOptionalBaseRingsMeshData->bSucceeded = (OutOptionalBaseRingsMeshData->Vertices.Num() >= 3 && OutOptionalBaseRingsMeshData->Triangles.Num() >= 3);
-	}
-
-	return OutPillarsMeshData.bSucceeded;
 }

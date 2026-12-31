@@ -46,7 +46,7 @@ private:
 	FReply OnApplyRibbonPatternClicked(ERVDRibbonPatternMode PatternMode);
 	FReply OnApplyPolygonWallStyleClicked(ERVDPolygonWallStyle WallStyle);
 	FReply OnToggleThroughWallClicked();
-	FReply OnToggleVertexBeamsClicked();
+	FReply OnTogglePolygonCornerBeamsClicked();
 	FReply OnCopyExampleJsonClicked();
 	FReply OnFocusTargetClicked();
 	FReply OnEnableViewportRealtimeClicked();

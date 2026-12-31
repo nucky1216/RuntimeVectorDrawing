@@ -512,63 +512,91 @@ namespace RVDMatBuilderInternal
 	static bool BuildProceduralPolygonWallMaterial(
 		const FString& AssetName,
 		const FString& CustomDesc,
-		const FString& HlslCode,
-		const float DefaultEmissiveStrength = 1.02f,
-		const float DefaultOpacity = 0.80f,
-		const float DefaultGradientPower = 1.65f,
+		const FString& CorePatternHlsl,
+		const float DefaultEmissiveStrength = 1.04f,
+		const float DefaultOpacity = 0.84f,
+		const float DefaultGradientPower = 1.55f,
 		const float DefaultScanSpeed = 0.55f,
 		const float DefaultScaleUV = 1.0f,
-		const float DefaultBackgroundFill = 0.22f)
+		const float DefaultBackgroundFill = 0.22f,
+		const float DefaultCornerBeamStrength = 1.45f,
+		const float DefaultCornerBeamWidthCm = 32.0f)
 	{
 		UPackage* Pkg = nullptr;
 		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
 		Mat->TwoSided = true;
 
-		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
-		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
-		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
+		UMaterialExpressionTextureCoordinate* TexCoord0 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, -20);
+		TexCoord0->CoordinateIndex = 0;
+		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 70);
+		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 160);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -340);
 
-		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
-		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), DefaultEmissiveStrength, -700, -20);
-		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), DefaultOpacity, -700, 70);
-		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), DefaultGradientPower, -700, 160);
-		UMaterialExpressionScalarParameter* ScanSpeedParam = AddScalarParam(Mat, TEXT("ScanSpeed"), DefaultScanSpeed, -700, 250);
-		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), DefaultScaleUV, -700, 340);
-		UMaterialExpressionScalarParameter* BackgroundFillParam = AddScalarParam(Mat, TEXT("BackgroundFill"), DefaultBackgroundFill, -700, 430);
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -200);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), DefaultEmissiveStrength, -700, -40);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), DefaultOpacity, -700, 50);
+		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), DefaultGradientPower, -700, 140);
+		UMaterialExpressionScalarParameter* ScanSpeedParam = AddScalarParam(Mat, TEXT("ScanSpeed"), DefaultScanSpeed, -700, 230);
+		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), DefaultScaleUV, -700, 320);
+		UMaterialExpressionScalarParameter* BackgroundFillParam = AddScalarParam(Mat, TEXT("BackgroundFill"), DefaultBackgroundFill, -700, 410);
+		UMaterialExpressionScalarParameter* CornerBeamStrengthParam = AddScalarParam(Mat, TEXT("CornerBeamStrength"), DefaultCornerBeamStrength, -700, 500);
+		UMaterialExpressionScalarParameter* CornerBeamWidthParam = AddScalarParam(Mat, TEXT("CornerBeamWidthCm"), DefaultCornerBeamWidthCm, -700, 590);
+
+		// 公共多边形拐角垂直光柱尾段：
+		// - UV1.x / UV1.y 存储像素沿墙面距前后真实拐角的物理距离(cm)，圆形平滑墙体自动写为 99999cm 屏蔽；
+		// - 在每个真实拐角折点拉出锐利白青核心光丝 + 柔和垂直辉光晕，自底边直通顶边并柔和渐隐。
+		const FString CornerBeamTailCode = TEXT(
+			"float dCorner = min(max(UV1.x, 0.0), max(UV1.y, 0.0));\n"
+			"float beamW = max(CornerBeamWidthCm, 4.0);\n"
+			"float beamStr = max(CornerBeamStrength, 0.0);\n"
+			"float pxCm = max(fwidth(dCorner), 0.35);\n"
+			"float coreHalfW = max(beamW * 0.068, pxCm * 1.12);\n"
+			"float cornerCore = 1.0 - smoothstep(coreHalfW * 0.28, coreHalfW * 1.55, dCorner);\n"
+			"float cornerHalo = exp(-dCorner / (beamW * 0.88)) * (1.0 - smoothstep(beamW * 2.2, beamW * 3.8, dCorner));\n"
+			"float beamVCore = lerp(0.46, 1.0, pow(max(1.0 - h, 0.001), 0.58));\n"
+			"float beamVHalo = pow(max(1.0 - h, 0.001), 1.05);\n"
+			"float beamCoreAdd = cornerCore * beamVCore * beamStr;\n"
+			"float beamHaloAdd = cornerHalo * beamVHalo * beamStr;\n"
+			"float finalAlpha = saturate(alpha + beamCoreAdd * 0.82 + beamHaloAdd * 0.42);\n"
+			"float finalLum = lum + beamCoreAdd * 0.92 + beamHaloAdd * 0.40;\n"
+			"float3 baseCol = BaseColor.rgb * TintColor.rgb;\n"
+			"float3 whiteCyan = lerp(baseCol, float3(0.92, 0.99, 1.0), 0.82);\n"
+			"float whiteMix = saturate(hotMix + beamCoreAdd * 0.72 + beamHaloAdd * 0.25);\n"
+			"float3 outRGB = lerp(baseCol, whiteCyan, whiteMix) * finalLum;\n"
+			"return float4(outRGB, finalAlpha);\n"
+		);
 
 		UMaterialExpressionCustom* WallCustom = AddExpr<UMaterialExpressionCustom>(Mat, -360, 140);
 		WallCustom->Description = CustomDesc;
-		WallCustom->OutputType = CMOT_Float2;
+		WallCustom->OutputType = CMOT_Float4;
 		WallCustom->Inputs.Empty();
-		AddCustomInput(WallCustom, TEXT("UV"), TexCoord);
+		AddCustomInput(WallCustom, TEXT("UV"), TexCoord0);
+		AddCustomInput(WallCustom, TEXT("UV1"), TexCoord1);
 		AddCustomInput(WallCustom, TEXT("Time"), TimeNode);
 		AddCustomInput(WallCustom, TEXT("GradientPower"), GradientPowerParam);
 		AddCustomInput(WallCustom, TEXT("ScanSpeed"), ScanSpeedParam);
 		AddCustomInput(WallCustom, TEXT("ScaleUV"), ScaleUVParam);
 		AddCustomInput(WallCustom, TEXT("BackgroundFill"), BackgroundFillParam);
-		WallCustom->Code = HlslCode;
+		AddCustomInput(WallCustom, TEXT("CornerBeamStrength"), CornerBeamStrengthParam);
+		AddCustomInput(WallCustom, TEXT("CornerBeamWidthCm"), CornerBeamWidthParam);
+		AddCustomInput(WallCustom, TEXT("BaseColor"), VertColor);
+		AddCustomInput(WallCustom, TEXT("TintColor"), ColorParam);
+		WallCustom->Code = CorePatternHlsl + CornerBeamTailCode;
 
-		UMaterialExpressionComponentMask* LumMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 60);
-		LumMask->R = 1; LumMask->G = 0; LumMask->B = 0; LumMask->A = 0;
-		LumMask->Input.Connect(0, WallCustom);
+		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 40);
+		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
+		RGBMask->Input.Connect(0, WallCustom);
 
 		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
-		AlphaMask->R = 0; AlphaMask->G = 1; AlphaMask->B = 0; AlphaMask->A = 0;
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
 		AlphaMask->Input.Connect(0, WallCustom);
 
-		UMaterialExpressionMultiply* MulVertCol = AddExpr<UMaterialExpressionMultiply>(Mat, -360, -240);
-		MulVertCol->A.Connect(0, ColorParam);
-		MulVertCol->B.Connect(0, VertColor);
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -40);
+		RawEmissive->A.Connect(0, RGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
 
-		UMaterialExpressionMultiply* MulStrength = AddExpr<UMaterialExpressionMultiply>(Mat, -140, -180);
-		MulStrength->A.Connect(0, MulVertCol);
-		MulStrength->B.Connect(0, EmissiveStrengthParam);
-
-		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -80);
-		RawEmissive->A.Connect(0, MulStrength);
-		RawEmissive->B.Connect(0, LumMask);
-
-		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 280, -80);
+		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 280, -40);
 
 		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
 		FinalOpacity->A.Connect(0, AlphaMask);
@@ -582,8 +610,8 @@ namespace RVDMatBuilderInternal
 	}
 
 	/**
-	 * 6) 多边形 3D 围墙示例 1 — 全息渐变扫描幕（M_RVD_PolygonWall）：
-	 * 底部高亮接地线 + 自下而上渐变消散 + 可调上升扫描光带 + 细竖向科技标尺线（带 fwidth 抗闪烁）。
+	 * 6) 多边形 3D 围墙示例 1 — 智慧城市全息光幕围墙（M_RVD_PolygonWall）：
+	 * 高度还原智慧城市大屏围栏：锐利白青接地强光底边 + 柔和通透向上渐隐青蓝玻璃幕 + 精致中线与封顶细线 + UV1 拐角垂直光柱。
 	 */
 	static bool BuildPolygonWallMaterial(const FString& AssetName)
 	{
@@ -591,26 +619,25 @@ namespace RVDMatBuilderInternal
 			"float h = saturate(UV.y);\n"
 			"float sc = clamp(ScaleUV, 0.2, 8.0);\n"
 			"float bg = saturate(BackgroundFill);\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
 			"float gradFade = pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.2, 6.0));\n"
-			"float baseLine = 1.0 - smoothstep(0.0, 0.070, h);\n"
-			"float topRim = smoothstep(0.91, 1.0, h) * 0.24;\n"
+			"float baseLine = 1.0 - smoothstep(0.0, max(0.068, hDeriv * 2.2), h);\n"
+			"float baseGlow = (1.0 - smoothstep(0.0, 0.24, h)) * 0.45;\n"
+			"float topLine = smoothstep(1.0 - max(0.032, hDeriv * 2.4), 1.0 - max(0.004, hDeriv * 0.4), h);\n"
+			"float midLine = (1.0 - smoothstep(max(0.006, hDeriv * 0.6), max(0.022, hDeriv * 2.0), abs(h - 0.34))) * 0.48;\n"
 			"float scanActive = step(0.001, abs(ScanSpeed));\n"
 			"float scanPhase = frac(h - Time * ScanSpeed);\n"
-			"float scanBand = smoothstep(0.0, 0.09, scanPhase) * (1.0 - smoothstep(0.09, 0.28, scanPhase)) * (1.0 - h * 0.42) * scanActive;\n"
-			"float uScaled = UV.x * 2.0 * sc;\n"
-			"float uDeriv = fwidth(uScaled);\n"
-			"float detailFade = 1.0 - smoothstep(0.14, 0.45, uDeriv);\n"
-			"float tickLine = (1.0 - smoothstep(0.02, 0.08, abs(frac(uScaled) - 0.5))) * detailFade;\n"
-			"float alpha = saturate(gradFade * (0.48 + bg * 0.42) + baseLine * 0.55 + scanBand * 0.26 + tickLine * gradFade * 0.22 + topRim * 0.36);\n"
-			"float lum = 0.78 + baseLine * 0.65 + scanBand * 0.42 + tickLine * 0.20 + topRim * 0.28;\n"
-			"return float2(lum, alpha);\n"
+			"float scanBand = smoothstep(0.0, 0.08, scanPhase) * (1.0 - smoothstep(0.08, 0.26, scanPhase)) * (1.0 - h * 0.45) * scanActive;\n"
+			"float alpha = saturate(gradFade * (0.44 + bg * 0.42) + baseLine * 0.72 + baseGlow * 0.35 + midLine * 0.42 + topLine * 0.68 + scanBand * 0.22);\n"
+			"float lum = 0.80 + baseLine * 0.85 + baseGlow * 0.26 + midLine * 0.35 + topLine * 0.62 + scanBand * 0.36;\n"
+			"float hotMix = saturate(baseLine * 0.85 + topLine * 0.72 + midLine * 0.35 + scanBand * 0.20);\n"
 		);
-		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_HologramScan"), Code, 1.02f, 0.80f, 1.65f, 0.55f, 1.0f, 0.24f);
+		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_HologramScan"), Code, 1.05f, 0.84f, 1.55f, 0.50f, 1.0f, 0.24f, 1.55f, 34.0f);
 	}
 
 	/**
-	 * 7) 多边形 3D 围墙示例 2 — 蜂窝六边形能量护盾墙（M_RVD_PolygonWall_HexShield，参考 MapBorderCollection M_Border_Anim）：
-	 * 纯解析六边形 SDF 蜂窝晶格 + 沿水平/垂直推进的能量波纹 + 底部接地亮边 + 顶部渐变消散 + fwidth 远景低通滤波。
+	 * 7) 多边形 3D 围墙示例 2 — 蜂窝六边形能量护盾墙（M_RVD_PolygonWall_HexShield）：
+	 * 纯解析六边形 SDF 蜂窝晶格 + 推进能量波纹 + 接地亮边 + 封顶细线 + UV1 拐角垂直光柱。
 	 */
 	static bool BuildPolygonWallHexShieldMaterial(const FString& AssetName)
 	{
@@ -618,6 +645,7 @@ namespace RVDMatBuilderInternal
 			"float h = saturate(UV.y);\n"
 			"float sc = clamp(ScaleUV, 0.2, 8.0);\n"
 			"float bg = saturate(BackgroundFill);\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
 			"float gradFade = pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.2, 6.0));\n"
 			"float2 p = float2(UV.x * 4.5, h * 3.0) * sc;\n"
 			"float pDeriv = max(fwidth(p.x), fwidth(p.y));\n"
@@ -634,18 +662,19 @@ namespace RVDMatBuilderInternal
 			"float wave = 0.5 + 0.5 * sin((UV.x * 2.5 - h * 3.2 - Time * ScanSpeed * 2.2) * 3.1415926);\n"
 			"float energyPulse = smoothstep(0.55, 0.98, wave) * step(0.001, abs(ScanSpeed));\n"
 			"float baseLine = 1.0 - smoothstep(0.0, 0.065, h);\n"
-			"float topFade = 1.0 - smoothstep(0.84, 1.0, h);\n"
+			"float topLine = smoothstep(1.0 - max(0.026, hDeriv * 2.2), 1.0, h) * 0.52;\n"
+			"float topFade = 1.0 - smoothstep(0.86, 1.0, h);\n"
 			"float pattern = saturate(bg * 0.55 + hexWire * (0.62 + energyPulse * 0.35));\n"
-			"float alpha = saturate((pattern * gradFade * topFade) + baseLine * 0.68);\n"
-			"float lum = 0.80 + hexWire * 0.32 + energyPulse * hexWire * 0.36 + baseLine * 0.55;\n"
-			"return float2(lum, alpha);\n"
+			"float alpha = saturate((pattern * gradFade * topFade) + baseLine * 0.68 + topLine * 0.55);\n"
+			"float lum = 0.80 + hexWire * 0.32 + energyPulse * hexWire * 0.36 + baseLine * 0.58 + topLine * 0.45;\n"
+			"float hotMix = saturate(baseLine * 0.72 + energyPulse * hexWire * 0.38 + topLine * 0.55);\n"
 		);
-		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_HexShield"), Code, 1.04f, 0.84f, 1.35f, 0.55f, 1.0f, 0.20f);
+		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_HexShield"), Code, 1.04f, 0.84f, 1.35f, 0.55f, 1.0f, 0.20f, 1.45f, 32.0f);
 	}
 
 	/**
-	 * 8) 多边形 3D 围墙示例 3 — 45° 斜向警示光幕（M_RVD_PolygonWall_HazardStripe，参考 MapBorderCollection 警戒斜纹围栏）：
-	 * 45° 滚动斜向警示条纹 + 上下高光封边条 + 半透底幕 + 顶部柔化 + fwidth 抗锯齿。
+	 * 8) 多边形 3D 围墙示例 3 — 45° 斜向警示光幕（M_RVD_PolygonWall_HazardStripe）：
+	 * 45° 滚动斜向警示条纹 + 上下高光封边条 + UV1 拐角垂直光柱。
 	 */
 	static bool BuildPolygonWallHazardStripeMaterial(const FString& AssetName)
 	{
@@ -665,14 +694,14 @@ namespace RVDMatBuilderInternal
 			"float bodyFade = lerp(gradFade, 1.0, 0.28) * (1.0 - smoothstep(0.94, 1.0, h));\n"
 			"float alpha = saturate((bg * 0.45 + stripe * 0.68) * bodyFade + baseBorder * 0.72 + topBorder * 0.55);\n"
 			"float lum = 0.76 + stripe * 0.34 + baseBorder * 0.58 + topBorder * 0.42;\n"
-			"return float2(lum, alpha);\n"
+			"float hotMix = saturate(baseBorder * 0.55 + topBorder * 0.45);\n"
 		);
-		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_HazardStripe"), Code, 1.02f, 0.84f, 1.15f, 0.55f, 1.0f, 0.22f);
+		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_HazardStripe"), Code, 1.02f, 0.84f, 1.15f, 0.55f, 1.0f, 0.22f, 1.35f, 30.0f);
 	}
 
 	/**
-	 * 9) 多边形 3D 围墙示例 4 — 双层视差科技网格墙（M_RVD_PolygonWall_CrossGrid，参考 MapBorderCollection M_Border_Anim_B / C）：
-	 * 第一层细正交科技网格 + 第二层反向慢速移动宽光带与十字交叉节点亮点 + 接地亮边 + fwidth 低通。
+	 * 9) 多边形 3D 围墙示例 4 — 双层视差科技网格墙（M_RVD_PolygonWall_CrossGrid）：
+	 * 第一层细正交科技网格 + 第二层反向慢速移动宽光带与十字节点 + UV1 拐角垂直光柱。
 	 */
 	static bool BuildPolygonWallCrossGridMaterial(const FString& AssetName)
 	{
@@ -680,6 +709,7 @@ namespace RVDMatBuilderInternal
 			"float h = saturate(UV.y);\n"
 			"float sc = clamp(ScaleUV, 0.2, 8.0);\n"
 			"float bg = saturate(BackgroundFill);\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
 			"float gradFade = pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.2, 6.0));\n"
 			"float2 g1 = float2(UV.x * 4.0, h * 3.0) * sc;\n"
 			"float d1 = max(fwidth(g1.x), fwidth(g1.y));\n"
@@ -695,17 +725,18 @@ namespace RVDMatBuilderInternal
 			"float sweepH = smoothstep(0.0, 0.08, p2v) * (1.0 - smoothstep(0.08, 0.26, p2v));\n"
 			"float sweepV = smoothstep(0.0, 0.05, p2u) * (1.0 - smoothstep(0.05, 0.18, p2u)) * 0.65;\n"
 			"float baseLine = 1.0 - smoothstep(0.0, 0.065, h);\n"
+			"float topLine = smoothstep(1.0 - max(0.026, hDeriv * 2.2), 1.0, h) * 0.50;\n"
 			"float topFade = 1.0 - smoothstep(0.86, 1.0, h);\n"
-			"float alpha = saturate((bg * 0.42 + fineGrid * 0.50 + crossDot * 0.35 + (sweepH + sweepV) * 0.28) * gradFade * topFade + baseLine * 0.68);\n"
-			"float lum = 0.78 + fineGrid * 0.26 + crossDot * 0.45 + (sweepH + sweepV) * 0.36 + baseLine * 0.56;\n"
-			"return float2(lum, alpha);\n"
+			"float alpha = saturate((bg * 0.42 + fineGrid * 0.50 + crossDot * 0.35 + (sweepH + sweepV) * 0.28) * gradFade * topFade + baseLine * 0.68 + topLine * 0.52);\n"
+			"float lum = 0.78 + fineGrid * 0.26 + crossDot * 0.45 + (sweepH + sweepV) * 0.36 + baseLine * 0.56 + topLine * 0.42;\n"
+			"float hotMix = saturate(baseLine * 0.70 + crossDot * 0.45 + topLine * 0.55);\n"
 		);
-		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_CrossGrid"), Code, 1.04f, 0.82f, 1.45f, 0.55f, 1.0f, 0.20f);
+		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_CrossGrid"), Code, 1.04f, 0.82f, 1.45f, 0.55f, 1.0f, 0.20f, 1.45f, 32.0f);
 	}
 
 	/**
-	 * 10) 多边形 3D 围墙示例 5 — 柔雾波点矩阵边界幕（M_RVD_PolygonWall_FogDotMatrix，参考 MapBorderCollection M_Border_Fog + Fog_Pattern_B_Dots）：
-	 * 洁净近未来柔雾大气渐变底幕 + 规整柔和科技波点矩阵 + 轻微呼吸波纹 + 柔和底部接地晕染。
+	 * 10) 多边形 3D 围墙示例 5 — 柔雾波点矩阵边界幕（M_RVD_PolygonWall_FogDotMatrix）：
+	 * 洁净近未来柔雾大气渐变底幕 + 规整柔和科技波点矩阵 + UV1 拐角垂直光柱。
 	 */
 	static bool BuildPolygonWallFogDotMatrixMaterial(const FString& AssetName)
 	{
@@ -724,14 +755,14 @@ namespace RVDMatBuilderInternal
 			"float baseGlow = 1.0 - smoothstep(0.0, 0.10, h);\n"
 			"float alpha = saturate((fogSoft * (0.45 + bg * 0.50) + dotMask * fogGrad * 0.48) * shimmer + baseGlow * 0.46);\n"
 			"float lum = 0.82 + dotMask * 0.34 + baseGlow * 0.36;\n"
-			"return float2(lum, alpha);\n"
+			"float hotMix = saturate(baseGlow * 0.50 + dotMask * 0.32);\n"
 		);
-		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_FogDotMatrix"), Code, 0.96f, 0.78f, 1.80f, 0.45f, 1.0f, 0.35f);
+		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_FogDotMatrix"), Code, 0.96f, 0.78f, 1.80f, 0.45f, 1.0f, 0.35f, 1.35f, 32.0f);
 	}
 
 	/**
-	 * 11) 多边形 3D 围墙示例 6 — 垂直能量光柱幕帘（M_RVD_PolygonWall_EnergyCurtain，参考 MapBorderCollection M_Border_Anim_C）：
-	 * 高密度竖向交错上升能量流光柱 + 双层错频竖纹 + 底部接地强光带 + fwidth 抗闪烁低通。
+	 * 11) 多边形 3D 围墙示例 6 — 垂直能量光柱幕帘（M_RVD_PolygonWall_EnergyCurtain）：
+	 * 高密度竖向交错上升能量流光柱 + 底部接地强光带 + 顶边细线 + UV1 拐角垂直光柱。
 	 */
 	static bool BuildPolygonWallEnergyCurtainMaterial(const FString& AssetName)
 	{
@@ -739,6 +770,7 @@ namespace RVDMatBuilderInternal
 			"float h = saturate(UV.y);\n"
 			"float sc = clamp(ScaleUV, 0.2, 8.0);\n"
 			"float bg = saturate(BackgroundFill);\n"
+			"float hDeriv = max(fwidth(h), 0.004);\n"
 			"float gradFade = pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.25, 6.0));\n"
 			"float colCoord = UV.x * 10.0 * sc;\n"
 			"float colDeriv = fwidth(colCoord);\n"
@@ -751,11 +783,128 @@ namespace RVDMatBuilderInternal
 			"float streak = smoothstep(0.0, 0.14, streamPhase) * (1.0 - smoothstep(0.14, 0.55, streamPhase));\n"
 			"float curtain = lerp(0.32, colMask * (0.35 + streak * 0.65), detailW);\n"
 			"float baseLine = 1.0 - smoothstep(0.0, 0.075, h);\n"
-			"float alpha = saturate((bg * 0.36 + curtain * 0.74) * gradFade + baseLine * 0.70);\n"
-			"float lum = 0.78 + curtain * 0.44 + baseLine * 0.58;\n"
-			"return float2(lum, alpha);\n"
+			"float topLine = smoothstep(1.0 - max(0.026, hDeriv * 2.2), 1.0, h) * 0.52;\n"
+			"float alpha = saturate((bg * 0.36 + curtain * 0.74) * gradFade + baseLine * 0.70 + topLine * 0.52);\n"
+			"float lum = 0.78 + curtain * 0.44 + baseLine * 0.58 + topLine * 0.42;\n"
+			"float hotMix = saturate(baseLine * 0.72 + streak * colMask * 0.38 + topLine * 0.55);\n"
 		);
-		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_EnergyCurtain"), Code, 1.06f, 0.84f, 1.35f, 0.65f, 1.0f, 0.18f);
+		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_EnergyCurtain"), Code, 1.06f, 0.84f, 1.35f, 0.65f, 1.0f, 0.18f, 1.45f, 32.0f);
+	}
+
+	/**
+	 * 11.5) 多边形 3D 围墙示例 7 — 智慧城市光针边界（M_RVD_PolygonWall_CityBoundary，1:1 复刻大屏参考图）：
+	 * - 双层高度结构：主玻璃光幕占 0.00 ~ 0.56（粗亮过曝白青底灯带 -> 纯净向上渐隐青蓝玻璃幕 -> 清晰纤细白青上沿框线）；
+	 * - 上沿之上 0.56 ~ 1.00 大面积通透隐形薄雾，唯独在多边形真实拐角（UV1 归零处）由极细高能白光针 + 垂直柔光柱晕
+	 *   刺破上沿框线继续向上延伸至顶端并尖锐消散；
+	 * - 完全在单层多边形墙面材质实现，零额外几何体，支持与全部现有参数（WallColor / GradientPower / CornerBeamStrength / CornerBeamWidthCm）联动。
+	 */
+	static bool BuildPolygonWallCityBoundaryMaterial(const FString& AssetName)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord0 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, -20);
+		TexCoord0->CoordinateIndex = 0;
+		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 70);
+		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 160);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -340);
+
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -200);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.35f, -700, -40);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.90f, -700, 50);
+		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), 1.45f, -700, 140);
+		UMaterialExpressionScalarParameter* ScanSpeedParam = AddScalarParam(Mat, TEXT("ScanSpeed"), 0.0f, -700, 230);
+		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 320);
+		UMaterialExpressionScalarParameter* BackgroundFillParam = AddScalarParam(Mat, TEXT("BackgroundFill"), 0.25f, -700, 410);
+		UMaterialExpressionScalarParameter* CornerBeamStrengthParam = AddScalarParam(Mat, TEXT("CornerBeamStrength"), 1.85f, -700, 500);
+		UMaterialExpressionScalarParameter* CornerBeamWidthParam = AddScalarParam(Mat, TEXT("CornerBeamWidthCm"), 42.0f, -700, 590);
+		UMaterialExpressionScalarParameter* MainWallHeightRatioParam = AddScalarParam(Mat, TEXT("MainWallHeightRatio"), 0.56f, -700, 680);
+
+		UMaterialExpressionCustom* WallCustom = AddExpr<UMaterialExpressionCustom>(Mat, -360, 140);
+		WallCustom->Description = TEXT("RVD_PolygonWall_SmartCityBoundary");
+		WallCustom->OutputType = CMOT_Float4;
+		WallCustom->Inputs.Empty();
+		AddCustomInput(WallCustom, TEXT("UV"), TexCoord0);
+		AddCustomInput(WallCustom, TEXT("UV1"), TexCoord1);
+		AddCustomInput(WallCustom, TEXT("Time"), TimeNode);
+		AddCustomInput(WallCustom, TEXT("GradientPower"), GradientPowerParam);
+		AddCustomInput(WallCustom, TEXT("ScanSpeed"), ScanSpeedParam);
+		AddCustomInput(WallCustom, TEXT("ScaleUV"), ScaleUVParam);
+		AddCustomInput(WallCustom, TEXT("BackgroundFill"), BackgroundFillParam);
+		AddCustomInput(WallCustom, TEXT("CornerBeamStrength"), CornerBeamStrengthParam);
+		AddCustomInput(WallCustom, TEXT("CornerBeamWidthCm"), CornerBeamWidthParam);
+		AddCustomInput(WallCustom, TEXT("MainWallHeightRatio"), MainWallHeightRatioParam);
+		AddCustomInput(WallCustom, TEXT("BaseColor"), VertColor);
+		AddCustomInput(WallCustom, TEXT("TintColor"), ColorParam);
+		WallCustom->Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float bg = saturate(BackgroundFill);\n"
+			"float midH = clamp(MainWallHeightRatio, 0.28, 0.85);\n"
+			"float hDeriv = max(fwidth(h), 0.003);\n"
+			"// 1) 底层高能白青霓虹底灯带 + 饱满青色柔光裙\n"
+			"float baseCore = 1.0 - smoothstep(0.0, max(0.052, hDeriv * 2.2), h);\n"
+			"float baseHalo = exp(-h / 0.13) * (1.0 - smoothstep(0.24, midH, h));\n"
+			"// 2) 下层纯净半透青蓝玻璃幕 (0 .. midH) + 纤细锐利白青上沿框线\n"
+			"float hInWall = saturate(h / midH);\n"
+			"float belowMid = 1.0 - smoothstep(midH - max(0.008, hDeriv * 1.2), midH + max(0.010, hDeriv * 1.4), h);\n"
+			"float glassGrad = pow(max(1.0 - hInWall, 0.001), clamp(GradientPower, 0.3, 4.0) * 0.58) * belowMid;\n"
+			"float midRimLine = 1.0 - smoothstep(max(0.0045, hDeriv * 0.65), max(0.018, hDeriv * 2.1), abs(h - midH));\n"
+			"// 极克制的可选慢速柔光（ScanSpeed==0 时完全静止纯净）\n"
+			"float scanActive = step(0.001, abs(ScanSpeed));\n"
+			"float scanPhase = frac(hInWall - Time * ScanSpeed);\n"
+			"float gentleWave = smoothstep(0.0, 0.12, scanPhase) * (1.0 - smoothstep(0.12, 0.38, scanPhase)) * belowMid * scanActive * 0.18;\n"
+			"// 3) 上沿之上大面积隐形薄雾 (midH .. 1.0)，让主体清晰在 midH 细白线收口\n"
+			"float aboveMist = (1.0 - smoothstep(midH, min(1.0, midH + 0.24), h)) * (1.0 - belowMid) * (0.10 + bg * 0.14);\n"
+			"// 4) 刺破上沿直插天际的拐角光针 + 柔光柱晕 (仅在多边形真实拐角 UV1 归零处)\n"
+			"float dCorner = min(max(UV1.x, 0.0), max(UV1.y, 0.0));\n"
+			"float beamW = max(CornerBeamWidthCm, 6.0);\n"
+			"float beamStr = max(CornerBeamStrength, 0.0);\n"
+			"float pxCm = max(fwidth(dCorner), 0.30);\n"
+			"float needleHalfW = max(beamW * 0.048, pxCm * 1.15);\n"
+			"float cornerNeedle = 1.0 - smoothstep(needleHalfW * 0.25, needleHalfW * 1.55, dCorner);\n"
+			"float needleVFade = (1.0 - smoothstep(0.68, 0.995, h)) * lerp(1.0, 0.62, smoothstep(0.0, 0.85, h));\n"
+			"float crossSpark = (1.0 - smoothstep(0.0, 0.045, abs(h - midH))) * cornerNeedle * 0.55;\n"
+			"float cornerPlume = exp(-dCorner / (beamW * 0.88)) * (1.0 - smoothstep(beamW * 2.2, beamW * 3.8, dCorner));\n"
+			"float plumeVFade = pow(max(1.0 - h, 0.001), 0.85) * (1.0 - smoothstep(0.84, 1.0, h));\n"
+			"float needleAdd = (cornerNeedle * needleVFade + crossSpark) * beamStr;\n"
+			"float plumeAdd = cornerPlume * plumeVFade * beamStr;\n"
+			"// 5) 合成高对比白青霓虹输出\n"
+			"float wallAlpha = glassGrad * (0.34 + bg * 0.38) + baseHalo * 0.52 + baseCore * 0.88 + midRimLine * 0.78 + gentleWave + aboveMist;\n"
+			"float finalAlpha = saturate(wallAlpha + needleAdd * 0.88 + plumeAdd * 0.44);\n"
+			"float wallLum = 0.72 + baseHalo * 0.48 + baseCore * 1.65 + midRimLine * 0.95 + gentleWave * 0.40;\n"
+			"float finalLum = wallLum + needleAdd * 1.25 + plumeAdd * 0.46;\n"
+			"float3 baseCol = BaseColor.rgb * TintColor.rgb;\n"
+			"float3 hotWhiteCyan = lerp(baseCol, float3(0.95, 0.995, 1.0), 0.88);\n"
+			"float whiteMix = saturate(baseCore * 0.92 + midRimLine * 0.82 + needleAdd * 0.82 + plumeAdd * 0.22 + baseHalo * 0.18);\n"
+			"float3 outRGB = lerp(baseCol, hotWhiteCyan, whiteMix) * finalLum;\n"
+			"return float4(outRGB, finalAlpha);\n"
+		);
+
+		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 40);
+		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
+		RGBMask->Input.Connect(0, WallCustom);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
+		AlphaMask->Input.Connect(0, WallCustom);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -40);
+		RawEmissive->A.Connect(0, RGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 280, -40);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, AdaptedEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
 	}
 
 	/**
@@ -1062,78 +1211,6 @@ namespace RVDMatBuilderInternal
 	}
 
 	/**
-	 * 16) 顶点竖向全息光束材质（M_RVD_VertexBeam，参考 PathTracer 节点光柱）：
-	 * 反向 Fresnel 中心亮、两侧轮廓羽化（消除硬圆柱边缘感呈现真实体积光束）+ 自下而上渐变消散 + 上升流光能量环 + 底部接地锚点亮环。
-	 */
-	static bool BuildVertexBeamMaterial(const FString& AssetName)
-	{
-		UPackage* Pkg = nullptr;
-		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
-		Mat->TwoSided = true;
-
-		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
-		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
-		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
-		UMaterialExpressionFresnel* FresnelNode = AddExpr<UMaterialExpressionFresnel>(Mat, -700, 320);
-		FresnelNode->Exponent = 1.65f;
-		FresnelNode->BaseReflectFraction = 0.02f;
-
-		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
-		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.35f, -700, -20);
-		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.82f, -700, 70);
-		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), 1.75f, -700, 160);
-		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 0.75f, -700, 250);
-
-		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -340, 120);
-		CustomNode->Description = TEXT("RVD_VertexVolumetricHoloBeam");
-		CustomNode->OutputType = CMOT_Float4;
-		CustomNode->Inputs.Empty();
-		AddCustomInput(CustomNode, TEXT("UV"), TexCoord);
-		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
-		AddCustomInput(CustomNode, TEXT("GradientPower"), GradientPowerParam);
-		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
-		AddCustomInput(CustomNode, TEXT("Fresnel"), FresnelNode);
-		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
-		AddCustomInput(CustomNode, TEXT("TintColor"), ColorParam);
-		CustomNode->Code = TEXT(
-			"float h = saturate(UV.y);\n"
-			"float coreMask = pow(saturate(1.0 - saturate(Fresnel)), 1.35);\n"
-			"float vFade = pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.3, 6.0));\n"
-			"float baseFlare = (1.0 - smoothstep(0.0, 0.10, h)) * 0.85;\n"
-			"float topClip = 1.0 - smoothstep(0.92, 1.0, h);\n"
-			"float activeAnim = step(0.001, abs(AnimSpeed));\n"
-			"float p1 = frac(h * 1.5 - Time * AnimSpeed);\n"
-			"float ringPulse = smoothstep(0.0, 0.10, p1) * (1.0 - smoothstep(0.10, 0.32, p1)) * activeAnim;\n"
-			"float3 col = BaseColor.rgb * TintColor.rgb;\n"
-			"float3 hotCore = lerp(col, float3(0.92, 0.99, 1.0), saturate(coreMask * 0.62 + baseFlare * 0.55 + ringPulse * 0.35));\n"
-			"float alpha = saturate((coreMask * (vFade * 0.78 + ringPulse * vFade * 0.45) + baseFlare * coreMask * 0.55) * topClip);\n"
-			"return float4(hotCore, alpha);\n"
-		);
-
-		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -100, 40);
-		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
-		RGBMask->Input.Connect(0, CustomNode);
-
-		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -100, 180);
-		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
-		AlphaMask->Input.Connect(0, CustomNode);
-
-		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 100, -40);
-		RawEmissive->A.Connect(0, RGBMask);
-		RawEmissive->B.Connect(0, EmissiveStrengthParam);
-
-		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
-		FinalOpacity->A.Connect(0, AlphaMask);
-		FinalOpacity->B.Connect(0, OpacityParam);
-
-		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
-		EditorData->EmissiveColor.Connect(0, RawEmissive);
-		EditorData->Opacity.Connect(0, FinalOpacity);
-
-		return FinalizeAndSaveMaterial(Mat, Pkg);
-	}
-
-	/**
 	 * 自动生成并保存关键字索引材质预设 DataTable：/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets
 	 * 涵盖全部 16 套内置材质与精选参数组合（共 20 行），支持中英文关键字检索一键换肤。
 	 */
@@ -1254,12 +1331,12 @@ namespace RVDMatBuilderInternal
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone_RadarSweep.M_RVD_PolygonZone_RadarSweep"),
 			FLinearColor(0.96f, 0.28f, 0.22f, 0.64f), 1.05f, 0.74f, 0.60f, 1.3f);
 
-		// ---- 3D 围墙 / 光幕类 (7) ----
-		AddPreset(TEXT("Wall_HologramScan"), TEXT("全息渐变扫描幕墙"), ERVDMaterialCategory::Wall,
-			TEXT("围墙,光幕,全息,扫描,渐变,边界,wall,hologram,scan,border"),
-			TEXT("底部高亮接地线 + 自下而上柔和渐变 + 上升扫描光带 + 细刻度线"),
+		// ---- 3D 围墙 / 光幕类 (7，均内置多边形墙角垂直光柱着色) ----
+		AddPreset(TEXT("Wall_HologramScan"), TEXT("全息光柱围栏幕墙"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,光幕,全息,光柱,扫描,渐变,边界,wall,hologram,beam,corner,scan,border"),
+			TEXT("锐利白青接地亮边 + 封顶细线 + 拐角折点垂直高光柱与柔和辉光晕"),
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall.M_RVD_PolygonWall"),
-			FLinearColor(0.18f, 0.72f, 1.0f, 0.82f), 1.02f, 0.80f, 0.55f, 1.0f);
+			FLinearColor(0.16f, 0.76f, 1.0f, 0.84f), 1.05f, 0.84f, 0.50f, 1.0f);
 
 		AddPreset(TEXT("Wall_HexShield"), TEXT("蜂窝六边形能量护盾墙"), ERVDMaterialCategory::Wall,
 			TEXT("围墙,蜂窝,六边形,护盾,能量盾,电子围栏,wall,hex,shield,fence"),
@@ -1297,13 +1374,13 @@ namespace RVDMatBuilderInternal
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain"),
 			FLinearColor(0.16f, 0.84f, 0.96f, 0.84f), 1.06f, 0.84f, 0.65f, 1.0f);
 
-		// ---- 顶点光束 & POI 类 (2) ----
-		AddPreset(TEXT("Beam_HoloPillar"), TEXT("体积感全息顶点光束"), ERVDMaterialCategory::VertexBeam,
-			TEXT("光束,光柱,顶点,拐点,信标,标记,beam,pillar,vertex,corner,beacon"),
-			TEXT("参考 PathTracer 节点光柱：Fresnel 边缘羽化体积光感 + 垂直渐隐 + 上升流光能量环"),
-			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_VertexBeam.M_RVD_VertexBeam"),
-			FLinearColor(0.32f, 0.88f, 1.0f, 1.0f), 1.35f, 0.82f, 0.75f, 1.0f);
+		AddPreset(TEXT("Wall_SmartCityBoundary"), TEXT("智慧城市光针边界墙(复刻)"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,智慧城市,城市,边界,光针,光柱,大屏,霓虹,蓝光,city,boundary,spire,neon,beam"),
+			TEXT("1:1 复刻智慧城市边界：粗亮白青霓虹底带 + 纯净渐隐玻璃幕 + 清晰腰部上沿细线 + 刺破上沿的拐角垂直光针与柔光柱"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CityBoundary.M_RVD_PolygonWall_CityBoundary"),
+			FLinearColor(0.10f, 0.78f, 1.0f, 0.92f), 1.35f, 0.90f, 0.0f, 1.0f);
 
+		// ---- POI 类 (1) ----
 		AddPreset(TEXT("POI_RadarPulse"), TEXT("POI地面脉冲雷达圆环"), ERVDMaterialCategory::POI,
 			TEXT("POI,点位,锚点,脉冲,波纹,雷达,poi,pulse,ring,wave,marker"),
 			TEXT("SDF 极坐标中心实点 + 固定内圈 + 双波周期扩散雷达圆环"),
@@ -1365,7 +1442,7 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 	bAllOk &= RunStep(BuildPolygonWallCrossGridMaterial(TEXT("M_RVD_PolygonWall_CrossGrid")));
 	bAllOk &= RunStep(BuildPolygonWallFogDotMatrixMaterial(TEXT("M_RVD_PolygonWall_FogDotMatrix")));
 	bAllOk &= RunStep(BuildPolygonWallEnergyCurtainMaterial(TEXT("M_RVD_PolygonWall_EnergyCurtain")));
-	bAllOk &= RunStep(BuildVertexBeamMaterial(TEXT("M_RVD_VertexBeam")));
+	bAllOk &= RunStep(BuildPolygonWallCityBoundaryMaterial(TEXT("M_RVD_PolygonWall_CityBoundary")));
 	bAllOk &= RunStep(BuildPOIPulseRingMaterial(TEXT("M_RVD_POIPulseRing")));
 	bAllOk &= BuildMaterialPresetsDataTable();
 

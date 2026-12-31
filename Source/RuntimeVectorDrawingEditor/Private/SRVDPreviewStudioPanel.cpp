@@ -55,7 +55,6 @@ namespace RVDStudioInternal
 		case ERVDMaterialCategory::Pipe:       return TEXT("管道");
 		case ERVDMaterialCategory::ZoneFill:   return TEXT("底面");
 		case ERVDMaterialCategory::Wall:       return TEXT("围墙");
-		case ERVDMaterialCategory::VertexBeam: return TEXT("光束");
 		case ERVDMaterialCategory::POI:        return TEXT("POI");
 		default:                               return TEXT("通用");
 		}
@@ -176,7 +175,7 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					[
 						MakeToolButton(
 							LOCTEXT("BtnRebakeMat", "重烘焙16材质+预设表"),
-							LOCTEXT("TipRebakeMat", "重新生成并保存插件全部 16 套内置材质与关键字 DataTable（DT_RVD_MaterialPresets）"),
+							LOCTEXT("TipRebakeMat", "重新生成并保存插件全部 16 套内置材质（7套围墙均含拐角光柱）与关键字 DataTable（DT_RVD_MaterialPresets）"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnRebuildAllBuiltInMaterialsClicked))
 					]
 					+ SWrapBox::Slot()
@@ -205,7 +204,7 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 				.Padding(0.0f, 0.0f, 0.0f, 4.0f)
 				[
 					SNew(STextBlock)
-					.Text(LOCTEXT("PresetHeader", "快捷几何验收预设 / 线型 / 围墙光幕 / 顶点光束快切（未选中时自动新建预览Actor）"))
+					.Text(LOCTEXT("PresetHeader", "快捷几何验收预设 / 线型 / 围墙光幕与墙角光柱快切（未选中时自动新建预览Actor）"))
 					.Font(FAppStyle::GetFontStyle(TEXT("DetailsView.CategoryFontStyle")))
 				]
 				+ SVerticalBox::Slot()
@@ -297,8 +296,8 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					]
 					+ SWrapBox::Slot()
 					[
-						MakeToolButton(LOCTEXT("BtnToggleBeams", "切换顶点光束"), LOCTEXT("TipToggleBeams", "一键开关当前图元全部拐点/顶点的竖向全息光束与底部脉冲环"),
-							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnToggleVertexBeamsClicked),
+						MakeToolButton(LOCTEXT("BtnToggleBeams", "切换多边形墙角光柱"), LOCTEXT("TipToggleBeams", "一键开关多边形围墙材质上的拐角垂直光柱（仅作用于多边形墙面，不在线/点上实例几何）"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnTogglePolygonCornerBeamsClicked),
 							TAttribute<bool>::CreateSP(this, &SRVDPreviewStudioPanel::HasActiveShapeActor))
 					]
 				]
@@ -338,6 +337,11 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					[
 						MakeToolButton(LOCTEXT("WallCurtain", "墙体:光柱幕帘"), LOCTEXT("TipWallCurtain", "切换围墙为内置垂直能量光柱幕帘 (M_RVD_PolygonWall_EnergyCurtain)"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked, ERVDPolygonWallStyle::EnergyCurtain))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("WallCity", "墙体:城市光针(复刻)"), LOCTEXT("TipWallCity", "1:1 复刻智慧城市光针边界：粗亮霓虹底边 + 纯净玻璃幕 + 腰部上沿细线 + 刺破上沿的拐角光针 (M_RVD_PolygonWall_CityBoundary)"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked, ERVDPolygonWallStyle::SmartCityBoundary))
 					]
 				]
 			]
@@ -726,6 +730,7 @@ FReply SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked(const ERVDPolygonW
 	case ERVDPolygonWallStyle::DualLayerCrossGrid: WallCol = FLinearColor(0.12f, 0.88f, 0.68f, 0.82f); break;
 	case ERVDPolygonWallStyle::FogDotMatrix:       WallCol = FLinearColor(0.45f, 0.78f, 1.0f, 0.80f); break;
 	case ERVDPolygonWallStyle::EnergyCurtain:      WallCol = FLinearColor(0.14f, 0.86f, 0.96f, 0.85f); break;
+	case ERVDPolygonWallStyle::SmartCityBoundary:  WallCol = FLinearColor(0.10f, 0.78f, 1.0f, 0.92f); break;
 	default: break;
 	}
 
@@ -752,6 +757,16 @@ FReply SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked(const ERVDPolygonW
 		ShapeActor->PolygonStyle.WallMaterial.Reset();
 		ShapeActor->PolygonStyle.WallStyle = WallStyle;
 		ShapeActor->PolygonStyle.WallColor = WallCol;
+		if (WallStyle == ERVDPolygonWallStyle::SmartCityBoundary)
+		{
+			ShapeActor->PolygonStyle.WallHeightCm = FMath::Max(ShapeActor->PolygonStyle.WallHeightCm, 380.0f);
+			ShapeActor->PolygonStyle.bGenerateTopCap = false;
+			ShapeActor->PolygonStyle.bDrawOutline = false;
+			ShapeActor->PolygonStyle.WallScanSpeed = 0.0f;
+			ShapeActor->PolygonStyle.bEnableCornerBeams = true;
+			ShapeActor->PolygonStyle.CornerBeamStrength = 1.85f;
+			ShapeActor->PolygonStyle.CornerBeamWidthCm = 42.0f;
+		}
 	}
 
 	ShapeActor->RebuildShape();
@@ -784,7 +799,7 @@ FReply SRVDPreviewStudioPanel::OnToggleThroughWallClicked()
 	return FReply::Handled();
 }
 
-FReply SRVDPreviewStudioPanel::OnToggleVertexBeamsClicked()
+FReply SRVDPreviewStudioPanel::OnTogglePolygonCornerBeamsClicked()
 {
 	ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor();
 	if (!IsValid(ShapeActor))
@@ -792,17 +807,25 @@ FReply SRVDPreviewStudioPanel::OnToggleVertexBeamsClicked()
 		return FReply::Handled();
 	}
 
-	const FScopedTransaction Transaction(LOCTEXT("TxnToggleRVDBeams", "切换 RVD 顶点竖向光束"));
+	const FScopedTransaction Transaction(LOCTEXT("TxnToggleRVDCornerBeams", "切换 RVD 多边形墙角垂直光柱"));
 	ShapeActor->Modify();
-	ShapeActor->VertexBeamStyle.bEnableVertexBeams = !ShapeActor->VertexBeamStyle.bEnableVertexBeams;
+	if (ShapeActor->ShapeType != ERVDPrimitiveType::Polygon)
+	{
+		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap);
+	}
+	ShapeActor->PolygonStyle.bEnableCornerBeams = !ShapeActor->PolygonStyle.bEnableCornerBeams;
+	if (ShapeActor->PolygonStyle.bEnableCornerBeams && ShapeActor->PolygonStyle.WallHeightCm < 20.0f)
+	{
+		ShapeActor->PolygonStyle.WallHeightCm = 260.0f;
+	}
 	ShapeActor->RebuildShape();
 	if (DetailsView.IsValid())
 	{
 		DetailsView->ForceRefresh();
 	}
-	SetStatusFeedback(ShapeActor->VertexBeamStyle.bEnableVertexBeams
-		? TEXT("已开启顶点/拐点竖向全息光束（含底部脉冲环）。")
-		: TEXT("已关闭顶点竖向光束。"));
+	SetStatusFeedback(ShapeActor->PolygonStyle.bEnableCornerBeams
+		? TEXT("已开启多边形墙面材质上的拐角垂直光柱。")
+		: TEXT("已关闭多边形墙面材质上的拐角垂直光柱。"));
 	return FReply::Handled();
 }
 

@@ -55,26 +55,12 @@ enum class ERVDEditorShapePreset : uint8
 	ClosedLoopTrack         UMETA(DisplayName = "闭合环形赛道"),
 	/** 自交 8 字多边形（Clipper2 自交净化与无重面测试） */
 	SelfIntersectingFigure8 UMETA(DisplayName = "自交8字多边形(净化测试)"),
-	/** 带全息围墙与顶部封盖的 3D 电子围栏 */
-	HologramWallWithCap     UMETA(DisplayName = "3D电子围栏(围墙+顶盖+顶点光束)"),
-	/** 圆形雷达扫描警戒区（带六边形围墙与顶盖） */
-	CircleRadarZone         UMETA(DisplayName = "圆形雷达警戒区(带围墙+光束)"),
+	/** 带全息围墙与顶部封盖的 3D 电子围栏（含墙面拐角垂直光柱） */
+	HologramWallWithCap     UMETA(DisplayName = "3D多边形电子围栏(围墙+拐角光柱+顶盖)"),
+	/** 圆形雷达扫描警戒区（带六边形围墙） */
+	CircleRadarZone         UMETA(DisplayName = "圆形雷达警戒区(带围墙)"),
 	/** 椭圆形环形能量围栏（带垂直光柱幕墙） */
-	EllipseEnergyFence      UMETA(DisplayName = "椭圆形能量围栏(带围墙+顶点光束)")
-};
-
-/** 顶点竖向光束布置规则（参考 PathTracer 拐点/端点头顶光束标记） */
-UENUM(BlueprintType)
-enum class ERVDVertexBeamPlacement : uint8
-{
-	/** 所有控制点/多边形角点（圆形/椭圆时为圆心 + 4 方位角点） */
-	AllVertices   UMETA(DisplayName = "全部顶点/拐点"),
-	/** 仅路径起止端点（闭合图形时为首点与中心） */
-	EndpointsOnly UMETA(DisplayName = "仅起止端点"),
-	/** 仅内部拐角点（圆形/椭圆时为四方位锚点） */
-	CornersOnly   UMETA(DisplayName = "仅拐角点"),
-	/** 仅中心/质心单根信标光束 */
-	CenterOnly    UMETA(DisplayName = "仅中心单光束")
+	EllipseEnergyFence      UMETA(DisplayName = "椭圆形能量围栏(带围墙)")
 };
 
 /** 材质预设 DataTable 适用图元分类 */
@@ -85,7 +71,6 @@ enum class ERVDMaterialCategory : uint8
 	Pipe       UMETA(DisplayName = "3D管道"),
 	ZoneFill   UMETA(DisplayName = "区域填充/顶盖"),
 	Wall       UMETA(DisplayName = "3D围墙/光幕"),
-	VertexBeam UMETA(DisplayName = "顶点竖向光束"),
 	POI        UMETA(DisplayName = "POI地面波纹")
 };
 
@@ -144,7 +129,9 @@ enum class ERVDPolygonWallStyle : uint8
 	/** 柔雾波点矩阵边界幕（丝滑大气渐变光雾 + 规整科技点阵微光） */
 	FogDotMatrix        = 4 UMETA(DisplayName = "柔雾波点边界幕"),
 	/** 垂直能量光柱幕帘（参考 MapBorder M_Border_Anim_C，高密度纵向流光幕帘 + 接地辉光） */
-	EnergyCurtain       = 5 UMETA(DisplayName = "垂直能量光柱幕帘")
+	EnergyCurtain       = 5 UMETA(DisplayName = "垂直能量光柱幕帘"),
+	/** 智慧城市光针边界（参考图 1:1 复刻：高能白青霓虹底边 + 干净玻璃幕 + 清晰腰部上沿细线 + 刺破上沿的拐角垂直光针与柔光柱） */
+	SmartCityBoundary   = 6 UMETA(DisplayName = "智慧城市光针边界(复刻)")
 };
 
 /** 区域地面填充内置示例材质风格（适用于多边形面与圆形/椭圆区域） */
@@ -392,6 +379,18 @@ struct RUNTIMEVECTORDRAWING_API FRVDPolygonStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙底幕填充度", ClampMin = "0.0", ClampMax = "1.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	float WallBackgroundFill = 0.22f;
 
+	/** 是否在多边形墙体拐角棱边材质上呈现垂直光柱（仅在多边形墙面材质表现，不在线/点上实例化几何体） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "启用墙角垂直光柱(纯材质)", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	bool bEnableCornerBeams = true;
+
+	/** 多边形墙角垂直光柱亮度强度（0 = 关闭，推荐 1.0 ~ 2.5） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "墙角光柱亮度", ClampMin = "0.0", ClampMax = "5.0", EditCondition = "WallHeightCm > 0 && bEnableCornerBeams", EditConditionHides))
+	float CornerBeamStrength = 1.45f;
+
+	/** 多边形墙角垂直光柱辉光半宽（cm，物理厘米尺度不受单边长度拉伸影响） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "墙角光柱辉光宽度(cm)", ClampMin = "4.0", ClampMax = "200.0", Units = "cm", EditCondition = "WallHeightCm > 0 && bEnableCornerBeams", EditConditionHides))
+	float CornerBeamWidthCm = 32.0f;
+
 	/** 可选自定义围墙材质（留空按 WallStyle 加载内置示例材质；也可直接指定项目任意边界材质如 MapBorderCollection 实例） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义围墙材质", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	TSoftObjectPtr<UMaterialInterface> WallMaterial;
@@ -555,69 +554,6 @@ struct RUNTIMEVECTORDRAWING_API FRVDCircleStyle
 	TSoftObjectPtr<UMaterialInterface> OutlineMaterial;
 };
 
-/** 顶点/拐点竖向全息光束样式（参考 PathTracer 路径节点光柱标记，单 Section 批处理零额外组件开销） */
-USTRUCT(BlueprintType)
-struct RUNTIMEVECTORDRAWING_API FRVDVertexBeamStyle
-{
-	GENERATED_BODY()
-
-	/** 是否在图元顶点/拐点处生成竖向全息光束 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "启用顶点竖向光束"))
-	bool bEnableVertexBeams = false;
-
-	/** 光束布置位置策略 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束布置位置", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	ERVDVertexBeamPlacement Placement = ERVDVertexBeamPlacement::AllVertices;
-
-	/** 光束竖向高度（cm） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束高度(cm)", ClampMin = "20.0", Units = "cm", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	float BeamHeightCm = 360.0f;
-
-	/** 光束底端半径（cm） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束底端半径(cm)", ClampMin = "3.0", Units = "cm", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	float BeamRadiusCm = 22.0f;
-
-	/** 光束顶端半径相对底端倍率（<1 向上收束尖锥，=1 笔直光柱，>1 向上散射光束） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束顶端半径倍率", ClampMin = "0.15", ClampMax = "2.5", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	float BeamTopRadiusRatio = 1.0f;
-
-	/** 光束柱面圆周分段数 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束柱面分段数", ClampMin = "6", ClampMax = "24", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	int32 BeamRadialSegments = 12;
-
-	/** 光束主色 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束颜色", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	FLinearColor BeamColor = FLinearColor(0.32f, 0.88f, 1.0f, 1.0f);
-
-	/** 光束自发光强度 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束发光强度", ClampMin = "0.1", ClampMax = "15.0", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	float EmissiveStrength = 1.35f;
-
-	/** 光束不透明度 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束不透明度", ClampMin = "0.05", ClampMax = "1.0", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	float Opacity = 0.82f;
-
-	/** 光束自下而上渐变消散指数 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束垂直渐隐指数", ClampMin = "0.3", ClampMax = "6.0", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	float GradientPower = 1.75f;
-
-	/** 光束能量脉冲上升速度（0=静止渐变光柱） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束流光速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	float AnimSpeed = 0.75f;
-
-	/** 是否在每个顶点光束底座生成贴地脉冲锚环圆盘 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "生成底部锚点光环", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	bool bShowBaseRing = true;
-
-	/** 底部锚点光环相对光束半径倍率 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "底部光环半径倍率", ClampMin = "1.2", ClampMax = "6.0", EditCondition = "bEnableVertexBeams && bShowBaseRing", EditConditionHides))
-	float BaseRingRadiusMultiplier = 2.6f;
-
-	/** 可选自定义光束材质（留空自动加载插件内置 M_RVD_VertexBeam） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "自定义光束材质", EditCondition = "bEnableVertexBeams", EditConditionHides))
-	TSoftObjectPtr<UMaterialInterface> CustomBeamMaterial;
-};
-
 /**
  * 材质预设 DataTable 行结构（对应内置 /RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets）：
  * - 用关键字、中文名称与适用分类统一管理插件全部内置示例材质与项目自定义扩展材质；
@@ -739,6 +675,8 @@ struct RUNTIMEVECTORDRAWING_API FRVDMeshData
 	TArray<int32> Triangles;
 	TArray<FVector> Normals;
 	TArray<FVector2D> UVs;
+	/** 可选第二套 UV 通道（多边形围墙用于精确编码距前后真实拐角的物理距离 cm，驱动纯材质墙角光柱） */
+	TArray<FVector2D> UV1;
 	TArray<FLinearColor> VertexColors;
 	TArray<FProcMeshTangent> Tangents;
 
@@ -759,6 +697,7 @@ struct RUNTIMEVECTORDRAWING_API FRVDMeshData
 		Triangles.Reset();
 		Normals.Reset();
 		UVs.Reset();
+		UV1.Reset();
 		VertexColors.Reset();
 		Tangents.Reset();
 		InputPointCount = 0;

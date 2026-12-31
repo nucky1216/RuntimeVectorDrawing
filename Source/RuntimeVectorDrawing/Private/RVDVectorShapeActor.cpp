@@ -139,116 +139,6 @@ void ARVDVectorShapeActor::HandleEditorMeshPropertyChanged()
 }
 #endif
 
-void ARVDVectorShapeActor::CollectVertexBeamAnchorWorldPoints(
-	const TArray<FVector>& ControlWorldPoints,
-	TArray<FVector>& OutAnchors) const
-{
-	OutAnchors.Reset();
-	if (!VertexBeamStyle.bEnableVertexBeams)
-	{
-		return;
-	}
-
-	if (ShapeType == ERVDPrimitiveType::CircleEllipse)
-	{
-		const FVector Center = GetActorLocation();
-		const double Rx = FMath::Max(10.0, static_cast<double>(CircleStyle.RadiusXCm));
-		const double Ry = CircleStyle.bUniformCircle ? Rx : FMath::Max(10.0, static_cast<double>(CircleStyle.RadiusYCm));
-		const double YawRad = CircleStyle.bUniformCircle ? 0.0 : FMath::DegreesToRadians(static_cast<double>(CircleStyle.EllipseYawDeg));
-		const FVector AxisX(FMath::Cos(YawRad), FMath::Sin(YawRad), 0.0);
-		const FVector AxisY(-FMath::Sin(YawRad), FMath::Cos(YawRad), 0.0);
-		const FQuat ActorQuat = GetActorQuat();
-		const FVector WorldAxisX = ActorQuat.RotateVector(AxisX);
-		const FVector WorldAxisY = ActorQuat.RotateVector(AxisY);
-
-		switch (VertexBeamStyle.Placement)
-		{
-		case ERVDVertexBeamPlacement::CenterOnly:
-			OutAnchors.Add(Center);
-			break;
-		case ERVDVertexBeamPlacement::EndpointsOnly:
-			OutAnchors.Add(Center);
-			OutAnchors.Add(Center + WorldAxisX * Rx);
-			break;
-		case ERVDVertexBeamPlacement::CornersOnly:
-			OutAnchors.Add(Center + WorldAxisX * Rx);
-			OutAnchors.Add(Center - WorldAxisX * Rx);
-			OutAnchors.Add(Center + WorldAxisY * Ry);
-			OutAnchors.Add(Center - WorldAxisY * Ry);
-			break;
-		case ERVDVertexBeamPlacement::AllVertices:
-		default:
-			OutAnchors.Add(Center);
-			OutAnchors.Add(Center + WorldAxisX * Rx);
-			OutAnchors.Add(Center - WorldAxisX * Rx);
-			OutAnchors.Add(Center + WorldAxisY * Ry);
-			OutAnchors.Add(Center - WorldAxisY * Ry);
-			break;
-		}
-		return;
-	}
-
-	if (ControlWorldPoints.IsEmpty())
-	{
-		return;
-	}
-
-	auto ComputeCentroid = [&ControlWorldPoints]() -> FVector
-	{
-		FVector Sum = FVector::ZeroVector;
-		for (const FVector& P : ControlWorldPoints)
-		{
-			Sum += P;
-		}
-		return Sum / static_cast<double>(ControlWorldPoints.Num());
-	};
-
-	switch (VertexBeamStyle.Placement)
-	{
-	case ERVDVertexBeamPlacement::CenterOnly:
-		OutAnchors.Add(ComputeCentroid());
-		break;
-
-	case ERVDVertexBeamPlacement::EndpointsOnly:
-		OutAnchors.Add(ControlWorldPoints[0]);
-		if (ControlWorldPoints.Num() >= 2)
-		{
-			if (ShapeType == ERVDPrimitiveType::Polygon)
-			{
-				OutAnchors.Add(ComputeCentroid());
-			}
-			else
-			{
-				OutAnchors.Add(ControlWorldPoints.Last());
-			}
-		}
-		break;
-
-	case ERVDVertexBeamPlacement::CornersOnly:
-		if (ShapeType == ERVDPrimitiveType::Polygon)
-		{
-			OutAnchors.Append(ControlWorldPoints);
-		}
-		else if (ControlWorldPoints.Num() >= 3)
-		{
-			for (int32 i = 1; i < ControlWorldPoints.Num() - 1; ++i)
-			{
-				OutAnchors.Add(ControlWorldPoints[i]);
-			}
-		}
-		else
-		{
-			OutAnchors.Append(ControlWorldPoints);
-		}
-		break;
-
-	case ERVDVertexBeamPlacement::AllVertices:
-	default:
-		OutAnchors.Append(ControlWorldPoints);
-		break;
-	}
-}
-
 void ARVDVectorShapeActor::RefreshDiagnosticsFromMeshComponent(const bool bBuildResult)
 {
 	if (!IsValid(VectorMeshComp))
@@ -268,10 +158,6 @@ void ARVDVectorShapeActor::RefreshDiagnosticsFromMeshComponent(const bool bBuild
 	LastLengthOrPerimeterMeters = VectorMeshComp->GetLastBuiltLengthOrPerimeterCm() * 0.01f;
 	LastAreaSquareMeters = VectorMeshComp->GetLastBuiltAreaSquareMeters();
 	LastBuildStatus = VectorMeshComp->GetLastBuildSummary();
-	if (VertexBeamStyle.bEnableVertexBeams && bBuildResult)
-	{
-		LastBuildStatus += TEXT(" + 顶点光束");
-	}
 	if (LastBuildStatus.IsEmpty())
 	{
 		LastBuildStatus = bBuildResult ? TEXT("成功") : TEXT("失败");
@@ -332,14 +218,6 @@ bool ARVDVectorShapeActor::RebuildShape()
 		break;
 	}
 
-	// 可选顶点/拐点竖向全息光束（批处理至 Section 4 柱体 + Section 5 底部光环）
-	if (bBuilt && VertexBeamStyle.bEnableVertexBeams)
-	{
-		TArray<FVector> BeamAnchors;
-		CollectVertexBeamAnchorWorldPoints(WorldPoints, BeamAnchors);
-		VectorMeshComp->BuildVertexBeamsFromWorldPoints(BeamAnchors, VertexBeamStyle, 4, 5);
-	}
-
 	RefreshDiagnosticsFromMeshComponent(bBuilt);
 	return bBuilt;
 }
@@ -374,9 +252,6 @@ bool ARVDVectorShapeActor::ApplyEditorPreset(const ERVDEditorShapePreset Preset)
 		RibbonStyle.CornerFilletRadiusCm = 0.0f;
 		RibbonStyle.PatternMode = ERVDRibbonPatternMode::FlowChevron;
 		RibbonStyle.CustomMaterial.Reset();
-		VertexBeamStyle.bEnableVertexBeams = true;
-		VertexBeamStyle.Placement = ERVDVertexBeamPlacement::AllVertices;
-		VertexBeamStyle.BeamHeightCm = 320.0f;
 		LocalPts = { FVector(0.0, 0.0, 0.0), FVector(750.0, 0.0, 0.0), FVector(750.0, 750.0, 0.0) };
 		break;
 
@@ -390,7 +265,6 @@ bool ARVDVectorShapeActor::ApplyEditorPreset(const ERVDEditorShapePreset Preset)
 		RibbonStyle.CornerFilletRadiusCm = 0.0f;
 		RibbonStyle.PatternMode = ERVDRibbonPatternMode::FlowChevron;
 		RibbonStyle.CustomMaterial.Reset();
-		VertexBeamStyle.bEnableVertexBeams = false;
 		LocalPts = { FVector(0.0, 0.0, 0.0), FVector(850.0, 0.0, 0.0), FVector(160.0, 400.0, 0.0) };
 		break;
 
@@ -404,7 +278,6 @@ bool ARVDVectorShapeActor::ApplyEditorPreset(const ERVDEditorShapePreset Preset)
 		RibbonStyle.bEnableEndArrowHead = true;
 		RibbonStyle.PatternMode = ERVDRibbonPatternMode::FlowChevron;
 		RibbonStyle.CustomMaterial.Reset();
-		VertexBeamStyle.bEnableVertexBeams = false;
 		LocalPts = {
 			FVector(0.0, 0.0, 0.0),
 			FVector(450.0, 0.0, 0.0),
@@ -425,7 +298,6 @@ bool ARVDVectorShapeActor::ApplyEditorPreset(const ERVDEditorShapePreset Preset)
 		RibbonStyle.bEnableEndArrowHead = false;
 		RibbonStyle.PatternMode = ERVDRibbonPatternMode::Dashed;
 		RibbonStyle.CustomMaterial.Reset();
-		VertexBeamStyle.bEnableVertexBeams = false;
 		LocalPts = {
 			FVector(0.0, 0.0, 0.0),
 			FVector(900.0, 0.0, 0.0),
@@ -447,7 +319,6 @@ bool ARVDVectorShapeActor::ApplyEditorPreset(const ERVDEditorShapePreset Preset)
 		PolygonStyle.bGenerateTopCap = false;
 		PolygonStyle.FillMaterial.Reset();
 		PolygonStyle.WallMaterial.Reset();
-		VertexBeamStyle.bEnableVertexBeams = false;
 		LocalPts = {
 			FVector(0.0, 0.0, 0.0),
 			FVector(760.0, 0.0, 0.0),
@@ -468,11 +339,11 @@ bool ARVDVectorShapeActor::ApplyEditorPreset(const ERVDEditorShapePreset Preset)
 		PolygonStyle.WallStyle = ERVDPolygonWallStyle::HologramScan;
 		PolygonStyle.WallGradientPower = 1.55f;
 		PolygonStyle.WallScanSpeed = 0.55f;
+		PolygonStyle.bEnableCornerBeams = true;
+		PolygonStyle.CornerBeamStrength = 1.55f;
+		PolygonStyle.CornerBeamWidthCm = 32.0f;
 		PolygonStyle.FillMaterial.Reset();
 		PolygonStyle.WallMaterial.Reset();
-		VertexBeamStyle.bEnableVertexBeams = true;
-		VertexBeamStyle.Placement = ERVDVertexBeamPlacement::AllVertices;
-		VertexBeamStyle.BeamHeightCm = 420.0f;
 		LocalPts = {
 			FVector(0.0, 0.0, 0.0),
 			FVector(900.0, 0.0, 0.0),
@@ -497,9 +368,6 @@ bool ARVDVectorShapeActor::ApplyEditorPreset(const ERVDEditorShapePreset Preset)
 		CircleStyle.bDrawOutline = true;
 		CircleStyle.FillMaterial.Reset();
 		CircleStyle.WallMaterial.Reset();
-		VertexBeamStyle.bEnableVertexBeams = true;
-		VertexBeamStyle.Placement = ERVDVertexBeamPlacement::CenterOnly;
-		VertexBeamStyle.BeamHeightCm = 460.0f;
 		return RebuildShape();
 
 	case ERVDEditorShapePreset::EllipseEnergyFence:
@@ -519,9 +387,6 @@ bool ARVDVectorShapeActor::ApplyEditorPreset(const ERVDEditorShapePreset Preset)
 		CircleStyle.bDrawOutline = true;
 		CircleStyle.FillMaterial.Reset();
 		CircleStyle.WallMaterial.Reset();
-		VertexBeamStyle.bEnableVertexBeams = true;
-		VertexBeamStyle.Placement = ERVDVertexBeamPlacement::CornersOnly;
-		VertexBeamStyle.BeamHeightCm = 440.0f;
 		return RebuildShape();
 
 	default:
