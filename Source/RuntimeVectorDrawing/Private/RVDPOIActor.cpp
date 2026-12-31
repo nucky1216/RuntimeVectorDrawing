@@ -16,9 +16,12 @@
 #include "Components/WidgetComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/Texture2D.h"
+#include "Framework/Application/SlateApplication.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
 #include "RVDPrimitivesComponent.h"
+
+const FName ARVDPOIActor::EditorPreviewActorTag(TEXT("RVD_EditorPreview"));
 
 TSharedRef<SWidget> URVDPOIWidget::RebuildWidget()
 {
@@ -203,6 +206,17 @@ void ARVDPOIActor::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
+#if WITH_EDITOR
+void ARVDPOIActor::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+	if (!HasAnyFlags(RF_ClassDefaultObject))
+	{
+		RefreshVisuals();
+	}
+}
+#endif
+
 void ARVDPOIActor::EnsureDefaultMeshes()
 {
 	if (IsValid(GroundPulseDiskMesh) && !GroundPulseDiskMesh->GetStaticMesh())
@@ -329,10 +343,42 @@ void ARVDPOIActor::RefreshWidgetVisuals()
 	{
 		if (World->IsGameWorld())
 		{
+			// 运行态严格使用 Screen 空间保证标牌始终正向清晰、尺寸恒定
+			if (ScreenBadgeWidgetComp->GetWidgetSpace() != EWidgetSpace::Screen)
+			{
+				ScreenBadgeWidgetComp->SetWidgetSpace(EWidgetSpace::Screen);
+			}
+			ScreenBadgeWidgetComp->SetRelativeScale3D(FVector::OneVector);
+			ScreenBadgeWidgetComp->SetRelativeRotation(FRotator::ZeroRotator);
+			ScreenBadgeWidgetComp->SetVisibility(true);
 			ScreenBadgeWidgetComp->InitWidget();
 			if (URVDPOIWidget* BuiltInWidget = Cast<URVDPOIWidget>(ScreenBadgeWidgetComp->GetUserWidgetObject()))
 			{
 				BuiltInWidget->ApplyPOIStyle(POIStyle);
+			}
+		}
+		else
+		{
+			// 非 PIE 编辑器视口下：UE5 EWidgetSpace::Screen 不生成 SceneProxy，
+			// 因此自动切换至双面 World 空间并触发 InitWidget + RequestRenderUpdate，实现标题/图标所见即所得预览
+			ScreenBadgeWidgetComp->SetVisibility(bShowBadgePreviewInEditor);
+			if (bShowBadgePreviewInEditor && FSlateApplication::IsInitialized() && !HasAnyFlags(RF_ClassDefaultObject))
+			{
+				if (ScreenBadgeWidgetComp->GetWidgetSpace() != EWidgetSpace::World)
+				{
+					ScreenBadgeWidgetComp->SetWidgetSpace(EWidgetSpace::World);
+				}
+				ScreenBadgeWidgetComp->SetTwoSided(true);
+				ScreenBadgeWidgetComp->SetEditTimeUsable(true);
+				ScreenBadgeWidgetComp->SetDrawAtDesiredSize(true);
+				ScreenBadgeWidgetComp->SetPivot(FVector2D(0.5f, 1.0f));
+				ScreenBadgeWidgetComp->SetRelativeScale3D(FVector(1.0, 1.5, 1.5));
+				ScreenBadgeWidgetComp->InitWidget();
+				if (URVDPOIWidget* BuiltInWidget = Cast<URVDPOIWidget>(ScreenBadgeWidgetComp->GetUserWidgetObject()))
+				{
+					BuiltInWidget->ApplyPOIStyle(POIStyle);
+				}
+				ScreenBadgeWidgetComp->RequestRenderUpdate();
 			}
 		}
 	}

@@ -23,7 +23,14 @@ public class RuntimeVectorDrawingEditor : ModuleRules
 			{
 				"UnrealEd",
 				"AssetRegistry",
-				"RenderCore"
+				"RenderCore",
+				"Slate",
+				"SlateCore",
+				"InputCore",
+				"PropertyEditor",
+				"ToolMenus",
+				"WorkspaceMenuStructure",
+				"LevelEditor"
 			}
 		);
 	}

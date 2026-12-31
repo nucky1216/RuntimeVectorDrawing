@@ -186,7 +186,8 @@ flowchart TD
     end
 
     subgraph Editor["RuntimeVectorDrawingEditor (Editor 模块)"]
-        Cmd["URVDMaterialAssetsBuilderCommandlet\n程序化烘焙 6 套内置材质资产"]
+        Studio["SRVDPreviewStudioPanel\n独立编辑器实时预览与调参调试台"]
+        Cmd["URVDMaterialAssetsBuilderCommandlet\n程序化烘焙 10 套内置材质资产"]
     end
 
     subgraph Biz["业务插件示例 (TrafficSIm)"]
@@ -199,6 +200,9 @@ flowchart TD
     Shape --> Sub
     POI --> Sub
     Sub <--> UI
+    Studio --> Shape
+    Studio --> POI
+    Studio --> Cmd
     OD --> Geo
     OD --> Comp
 ```
@@ -207,28 +211,45 @@ flowchart TD
 
 | 文件 | 核心符号 | 职责 |
 | :--- | :--- | :--- |
-| [RVDTypes.h](Source/RuntimeVectorDrawing/Public/RVDTypes.h) | `ERVDDrawToolMode`、`FRVDRibbonStyle`、`FRVDPipeStyle`、`FRVDPolygonStyle`、`FRVDPOIStyle`、`FRVDMeshData`、`FRVDDrawnItemRecord`、`FRVDDrawInteractionConfig` | 全部公开枚举、可调样式参数、网格缓冲与注册记录 |
+| [RVDTypes.h](Source/RuntimeVectorDrawing/Public/RVDTypes.h) | `ERVDDrawToolMode`、`ERVDEditorShapePreset`、`ERVDPolygonWallStyle`、`FRVDRibbonStyle`、`FRVDPipeStyle`、`FRVDPolygonStyle`、`FRVDPOIStyle`、`FRVDMeshData`、`FRVDDrawnItemRecord`、`FRVDDrawInteractionConfig` | 全部公开枚举、可调样式参数、网格缓冲与注册记录 |
 | [RVDGeometryBuilder.h](Source/RuntimeVectorDrawing/Public/RVDGeometryBuilder.h) | `FRVDGeometryBuilder` | 无 World 耦合的纯数学几何构建算法库 |
 | [RVDPrimitivesComponent.h](Source/RuntimeVectorDrawing/Public/RVDPrimitivesComponent.h) | `URVDVectorMeshComponent`、`ERVDBuiltInMaterialSlot` | 通用动态网格渲染组件与内置材质加载/MID 缓存复用 |
-| [RVDPOIActor.h](Source/RuntimeVectorDrawing/Public/RVDPOIActor.h) | `ARVDPOIActor`、`URVDPOIWidget` | 3D 地面雷达脉冲锚点与屏幕空间 POI 图标标牌 |
-| [RVDVectorShapeActor.h](Source/RuntimeVectorDrawing/Public/RVDVectorShapeActor.h) | `ARVDVectorShapeActor` | 可在编辑器直接拖放拉点的 Spline 条带/管道/面容器 |
+| [RVDPOIActor.h](Source/RuntimeVectorDrawing/Public/RVDPOIActor.h) | `ARVDPOIActor`、`URVDPOIWidget` | 3D 地面雷达脉冲锚点与屏幕/编辑器3D标牌 |
+| [RVDVectorShapeActor.h](Source/RuntimeVectorDrawing/Public/RVDVectorShapeActor.h) | `ARVDVectorShapeActor` | 可在编辑器拖放拉点、一键切预设并实时诊断面数/长度/面积的矢量容器 |
 | [RVDDrawingSubsystem.h](Source/RuntimeVectorDrawing/Public/RVDDrawingSubsystem.h) | `URVDDrawingSubsystem` | 世界级标绘管理子系统与运行时鼠标动态绘制状态机 |
 | [RVDRuntimeToolbarWidget.h](Source/RuntimeVectorDrawing/Public/RVDRuntimeToolbarWidget.h) | `URVDRuntimeToolbarWidget` | 轻量级纯 C++ 运行时测试绘制工具栏 |
-| [RVDMaterialAssetsBuilderCommandlet.h](Source/RuntimeVectorDrawingEditor/Public/RVDMaterialAssetsBuilderCommandlet.h) | `URVDMaterialAssetsBuilderCommandlet` | 一键程序化生成/更新 6 套内置材质资产 |
+| [SRVDPreviewStudioPanel.h](Source/RuntimeVectorDrawingEditor/Public/SRVDPreviewStudioPanel.h) | `SRVDPreviewStudioPanel` | 独立编辑器矢量预览调试台（`Tools -> RVD 矢量预览调试台`） |
+| [RVDMaterialAssetsBuilderCommandlet.h](Source/RuntimeVectorDrawingEditor/Public/RVDMaterialAssetsBuilderCommandlet.h) | `URVDMaterialAssetsBuilderCommandlet` | 一键程序化生成/更新 10 套内置材质资产 |
 
 ---
 
-## 5. 内置材质体系与自定义换肤
+## 5. 编辑器态实时预览调试台 & 内置材质体系
 
-插件在 `/RuntimeVectorDrawing/Materials/` 下内置了 **6 套零外部贴图依赖的程序化发光材质**（全套采用 `BLEND_Translucent + MSM_Unlit + MTP_AfterDOF` 隔离 Lumen ScreenTraces 间接光反馈呼吸闪烁，且在 UE 5.3 TAA 下仍于合成阶段完整进入抗锯齿管线；条带采用能量守恒色相高光 + 静态导数 `fwidth(uScaled)` 远景直流均值收敛，在 `BloomThreshold = -1` 与日夜自动曝光场景下均保持稳定通透不闪烁）：
+### 5.0 编辑器态（非 PIE）实时预览与调试
+- **独立调试台**：编辑器主菜单 **`Tools -> RVD 矢量预览调试台`**（或 **`Window -> Tools -> RVD 矢量预览调试台`**）：
+  - 一键在当前编辑视口前方地面生成并聚焦条带、3D 管道、3D 围栏多边形、POI 预览 Actor（自动打上 `RVD_EditorPreview` 标签并支持 `Ctrl+Z` 撤销清理）；
+  - 一键开启编辑器视口 `Realtime` 实时动效（非 PIE 下直接观看流光、扫描与脉冲动画）；
+  - 6 套几何验收预设快切（90° 直角急弯 / 30° 锐角发卡弯 / S 形曲线 / 闭合环 / 自交 8 字面 / 3D 围栏+顶盖）、4 种条带线型快切、**5 套多边形围墙示例材质快切**；
+  - 顶部实时诊断条与内嵌 UE 原生 `IDetailsView`，自动跟随场景选中项实时调参并显示三角面数/顶点数/长度/净面积。
+- **Actor 直接调参**：
+  - `ARVDVectorShapeActor` 按 `ShapeType` 自动隐藏无关样式分组，修改子组件 `DefaultMaterialOverride` 自动触发重建，Details 面板内建 6 个快捷预设按钮与 `RVD|Diagnostics` 只读统计字段。
+  - `ARVDPOIActor` 在非 PIE 编辑器视口自动将 `UWidgetComponent` 切换为双面 World 空间渲染标牌，标题/副标题/图标所见即所得，进入 PIE/Game 后自动切回 `Screen` 空间。
+
+### 5.1 内置材质体系（10 套零外部依赖程序化材质）
+
+插件在 `/RuntimeVectorDrawing/Materials/` 下内置了 **10 套零外部贴图依赖的程序化发光材质**（参考 `PathTracer` 与 `MapBorderCollection` 经典边界风格；全套采用 `BLEND_Translucent + MSM_Unlit + MTP_AfterDOF` 隔离 Lumen ScreenTraces 间接光反馈呼吸闪烁，且在 UE 5.3 TAA 下完整进入抗锯齿管线；全系引入 `fwidth` 远景抗锯齿低通滤波，在 `BloomThreshold = -1` 与日夜自动曝光场景下均保持稳定通透不闪烁）：
 
 | 内置资产路径 | 默认用途 | 关键渲染属性 | 可驱动动态参数 |
 | :--- | :--- | :--- | :--- |
-| `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow` | 条带线默认多样式材质 | `TwoSided = true`，`MTP_AfterDOF`（隔 Lumen + 进 TAA），能量守恒正向 `>>>` 流光箭头 / 矩形虚线 / 圆点线 / 纯实线 + 远景 `fwidth` 防频闪 | `TintColor`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV`、`BaseFillRatio`、`EdgeSoftness`、`PatternMode`、`DashRatio` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow` | 条带线默认多样式材质 | `TwoSided = true`，`MTP_AfterDOF`，能量守恒正向 `>>>` 流光箭头 / 矩形虚线 / 圆点线 / 纯实线 + 远景 `fwidth` 防频闪 | `TintColor`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV`、`BaseFillRatio`、`EdgeSoftness`、`PatternMode`、`DashRatio` |
 | `/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall` | 透视穿墙条带线（`bThroughWall = true`） | 同上，额外开启 `bDisableDepthTest = true` 穿透遮挡物显示 | 同上 |
 | `/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy` | 3D 管道线默认材质 | `TwoSided = false`，`MTP_AfterDOF`，Fresnel 管壁立体轮廓光 + 沿管轴向流动脉冲环 | `TintColor`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`ScaleUV` |
 | `/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone` | 多边形面/顶盖半透填充 | `TwoSided = true`，`MTP_AfterDOF`，`fwidth` 抗锯齿科技细网格 + 柔和半透不遮路面 | `TintColor`、`EmissiveStrength`、`Opacity`、`GridDensity` |
-| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall` | 多边形 3D 围墙 / 全息光幕 | `TwoSided = true`，`MTP_AfterDOF`，亮底边 + 自下而上渐变消散 + 可调上升扫描光带 | `TintColor`、`EmissiveStrength`、`Opacity`、`GradientPower`、`ScanSpeed` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall` | 围墙示例 1：全息渐变扫描幕（`HologramScan`） | `TwoSided = true`，`MTP_AfterDOF`，亮底边 + 自下而上渐变消散 + 上升扫描光带 + 细竖向标尺线 | `TintColor`、`EmissiveStrength`、`Opacity`、`GradientPower`、`ScanSpeed`、`ScaleUV`、`BackgroundFill` |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HexShield` | 围墙示例 2：蜂窝六边形能量护盾（`HexEnergyShield`） | `TwoSided = true`，`MTP_AfterDOF`，解析 SDF 六边形蜂窝晶格 + 行进能量脉冲波 + 接地亮边 | 同上 |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HazardStripe` | 围墙示例 3：45° 斜向警示光幕（`HazardStripe`） | `TwoSided = true`，`MTP_AfterDOF`，滚动 45° 斜向警戒条纹 + 上下高光封边条 | 同上 |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CrossGrid` | 围墙示例 4：双层视差科技网格（`DualLayerCrossGrid`） | `TwoSided = true`，`MTP_AfterDOF`，正交微网格 + 反向交错宽光束与十字节点亮点 | 同上 |
+| `/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix` | 围墙示例 5：柔雾波点边界幕（`FogDotMatrix`） | `TwoSided = true`，`MTP_AfterDOF`，丝滑大气渐变光雾幕 + 规整柔和科技波点矩阵 | 同上 |
 | `/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing` | POI 地面脉冲圆盘 | `TwoSided = true`，`MTP_AfterDOF`，纯 SDF 中心实点 + 固定内圈 + 双波周期扩散雷达环 | `Color`、`EmissiveStrength`、`Opacity`、`WaveSpeed` |
 
 ### 5.1 自定义替换材质与 UV 约定
@@ -241,7 +262,7 @@ flowchart TD
 - **顶点色约定**：网格同时写入 `VertexColors`（支持 `StartColor -> EndColor` 沿线平滑渐变），同时组件会自动尝试驱动材质上的 `Color`、`EmissiveColor`、`BaseColor`、`EmissiveStrength`、`Opacity`、`AnimSpeed`、`PatternMode`、`DashRatio`、`GridDensity`、`GradientPower`、`ScanSpeed`、`WaveSpeed` 参数（参数不存在时自动静默忽略）。
 
 ### 5.2 一键重新烘焙内置材质资产
-如果修改了 `RVDMaterialAssetsBuilderCommandlet.cpp` 中的着色逻辑或默认参数，可执行以下命令行重新生成 6 套 `.uasset`：
+如果修改了 `RVDMaterialAssetsBuilderCommandlet.cpp` 中的着色逻辑或默认参数，可在编辑器 **`RVD 矢量预览调试台`** 中点击“重烘焙内置材质”，或执行以下命令行重新生成 10 套 `.uasset`：
 ```powershell
 & "<UE_5.3_DIR>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectPath>.uproject" -run=RVDMaterialAssetsBuilder -unattended -nop4 -nosplash -NullRHI
 ```
@@ -262,7 +283,7 @@ flowchart TD
   - `RVD_DrawingSubsystemPreviewTick`
 
 ### 6.2 自动化测试回归
-插件内置 7 项覆盖几何无折叠、中心线圆角与多线型、3D 管道外法线、自交多边形面积精度、3D 围墙与顶盖拉伸、运行时状态机及 6 套内置材质属性的自动化用例（位于 `Source/RuntimeVectorDrawing/Private/Tests/RVDGeometryAndDrawingTest.cpp`）：
+插件内置 8 项覆盖几何无折叠、中心线圆角与多线型、3D 管道外法线、自交多边形面积精度、3D 围墙与顶盖拉伸、运行时状态机、10 套内置材质属性及编辑器快捷预设/围墙样式切换的自动化用例（位于 `Source/RuntimeVectorDrawing/Private/Tests/RVDGeometryAndDrawingTest.cpp`）：
 - `RuntimeVectorDrawing.Geometry.RibbonFoldFreeHairpinAndSelfIntersect`
 - `RuntimeVectorDrawing.Geometry.RibbonFilletAndPatternModes`
 - `RuntimeVectorDrawing.Geometry.PipeFilletAndBishopFrameOutwardNormals`
@@ -270,6 +291,7 @@ flowchart TD
 - `RuntimeVectorDrawing.Geometry.PolygonExtrudedWallAndTopCap`
 - `RuntimeVectorDrawing.Runtime.DrawingSubsystemSessionLifecycle`
 - `RuntimeVectorDrawing.Assets.BuiltInPathTracerStyleMaterialsValid`
+- `RuntimeVectorDrawing.Editor.PresetsWallStylesAndDiagnostics`
 
 独立进程运行命令：
 ```powershell

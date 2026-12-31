@@ -26,6 +26,29 @@ namespace RVDPrimCompInternal
 	static const FName Param_DashRatio(TEXT("DashRatio"));
 	static const FName Param_GradientPower(TEXT("GradientPower"));
 	static const FName Param_ScanSpeed(TEXT("ScanSpeed"));
+	static const FName Param_ScaleUV(TEXT("ScaleUV"));
+	static const FName Param_BackgroundFill(TEXT("BackgroundFill"));
+	static const FName Param_AnimSpeedVertical(TEXT("AnimSpeedVertical"));
+	static const FName Param_AnimSpeedHorizontal(TEXT("AnimSpeedHorizontal"));
+	static const FName Param_Brightness(TEXT("Brightness"));
+
+	static ERVDBuiltInMaterialSlot ResolvePolygonWallMaterialSlot(const ERVDPolygonWallStyle WallStyle)
+	{
+		switch (WallStyle)
+		{
+		case ERVDPolygonWallStyle::HexEnergyShield:
+			return ERVDBuiltInMaterialSlot::PolygonWallHexShield;
+		case ERVDPolygonWallStyle::HazardStripe:
+			return ERVDBuiltInMaterialSlot::PolygonWallHazardStripe;
+		case ERVDPolygonWallStyle::DualLayerCrossGrid:
+			return ERVDBuiltInMaterialSlot::PolygonWallCrossGrid;
+		case ERVDPolygonWallStyle::FogDotMatrix:
+			return ERVDBuiltInMaterialSlot::PolygonWallFogDotMatrix;
+		case ERVDPolygonWallStyle::HologramScan:
+		default:
+			return ERVDBuiltInMaterialSlot::PolygonWall;
+		}
+	}
 
 	static const TCHAR* GetBuiltInMaterialPath(const ERVDBuiltInMaterialSlot Slot)
 	{
@@ -41,6 +64,14 @@ namespace RVDPrimCompInternal
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone");
 		case ERVDBuiltInMaterialSlot::PolygonWall:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall.M_RVD_PolygonWall");
+		case ERVDBuiltInMaterialSlot::PolygonWallHexShield:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HexShield.M_RVD_PolygonWall_HexShield");
+		case ERVDBuiltInMaterialSlot::PolygonWallHazardStripe:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HazardStripe.M_RVD_PolygonWall_HazardStripe");
+		case ERVDBuiltInMaterialSlot::PolygonWallCrossGrid:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CrossGrid.M_RVD_PolygonWall_CrossGrid");
+		case ERVDBuiltInMaterialSlot::PolygonWallFogDotMatrix:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix.M_RVD_PolygonWall_FogDotMatrix");
 		case ERVDBuiltInMaterialSlot::POIPulseRing:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing");
 		default:
@@ -90,6 +121,16 @@ void URVDVectorMeshComponent::OnComponentDestroyed(const bool bDestroyingHierarc
 	SectionMIDParentMap.Reset();
 	Super::OnComponentDestroyed(bDestroyingHierarchy);
 }
+
+#if WITH_EDITOR
+void URVDVectorMeshComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+	SectionMIDCache.Reset();
+	SectionMIDParentMap.Reset();
+	OnEditorVisualPropertyChanged.Broadcast();
+}
+#endif
 
 void URVDVectorMeshComponent::SetRuntimeMaterialOverride(UMaterialInterface* NewMaterial)
 {
@@ -195,7 +236,9 @@ void URVDVectorMeshComponent::ApplySectionMID(
 	const float AnimSpeed,
 	const float GridOrGradientScalar,
 	const float PatternMode,
-	const float DashRatio)
+	const float DashRatio,
+	const float PatternScaleUV,
+	const float BackgroundFill)
 {
 	UProceduralMeshComponent* MeshComp = EnsureMeshComponent();
 	if (!IsValid(MeshComp) || !IsValid(BaseMaterial))
@@ -247,6 +290,12 @@ void URVDVectorMeshComponent::ApplySectionMID(
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_ScanSpeed, AnimSpeed);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_PatternMode, PatternMode);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_DashRatio, FMath::Clamp(DashRatio, 0.15f, 0.88f));
+		// 同步驱动内置围墙纹样参数，并兼容 MapBorderCollection 自定义实例常用参数名
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_ScaleUV, FMath::Clamp(PatternScaleUV, 0.2f, 8.0f));
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_BackgroundFill, FMath::Clamp(BackgroundFill, 0.0f, 1.0f));
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_AnimSpeedVertical, AnimSpeed);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_AnimSpeedHorizontal, AnimSpeed * 0.5f);
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_Brightness, EmissiveStrength);
 		MeshComp->SetMaterial(SectionIndex, MID);
 	}
 	else
@@ -275,7 +324,9 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 	const float AnimSpeed,
 	const float ExtraScalarParam,
 	const float PatternMode,
-	const float DashRatio)
+	const float DashRatio,
+	const float PatternScaleUV,
+	const float BackgroundFill)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_VectorMeshCommitSection);
 
@@ -305,8 +356,20 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 		MeshData.Tangents,
 		false);
 
-	ApplySectionMID(SectionIndex, BaseMaterial, PrimaryColor, EmissiveStrength, Opacity, AnimSpeed, ExtraScalarParam, PatternMode, DashRatio);
+	ApplySectionMID(
+		SectionIndex,
+		BaseMaterial,
+		PrimaryColor,
+		EmissiveStrength,
+		Opacity,
+		AnimSpeed,
+		ExtraScalarParam,
+		PatternMode,
+		DashRatio,
+		PatternScaleUV,
+		BackgroundFill);
 	SectionTriangleCounts.Add(SectionIndex, MeshData.GetTriangleCount());
+	SectionVertexCounts.Add(SectionIndex, MeshData.Vertices.Num());
 	return true;
 }
 
@@ -358,6 +421,10 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 	if (!FRVDGeometryBuilder::BuildRibbonMesh(LocalPoints, Style, MeshData))
 	{
 		ClearSection(SectionIndex);
+		bLastBuildSucceeded = false;
+		LastLengthOrPerimeterCm = 0.0f;
+		LastAreaSquareMeters = 0.0f;
+		LastBuildSummary = FString::Printf(TEXT("失败: %s"), MeshData.FailureReason.IsEmpty() ? TEXT("控制点不足或几何退化") : *MeshData.FailureReason);
 		return false;
 	}
 
@@ -369,7 +436,7 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 		: ERVDBuiltInMaterialSlot::RibbonFlow;
 	UMaterialInterface* BaseMat = ResolveMaterialForSlot(Style.CustomMaterial, MatSlot);
 
-	return CommitMeshDataToSection(
+	const bool bCommitted = CommitMeshDataToSection(
 		MeshData,
 		SectionIndex,
 		BaseMat,
@@ -380,6 +447,12 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 		1.0f,
 		static_cast<float>(static_cast<uint8>(Style.PatternMode)),
 		Style.DashRatio);
+	bLastBuildSucceeded = bCommitted;
+	LastBuildSummary = bCommitted
+		? FString::Printf(TEXT("成功 | 条带 | %d 面 / %d 顶点 | 长 %.2fm | 宽 %.0fcm"),
+			MeshData.GetTriangleCount(), MeshData.Vertices.Num(), LastLengthOrPerimeterCm * 0.01f, Style.WidthCm)
+		: TEXT("失败: 网格段提交失败");
+	return bCommitted;
 }
 
 bool URVDVectorMeshComponent::BuildArcRibbon(
@@ -448,6 +521,10 @@ bool URVDVectorMeshComponent::BuildPipeFromLocalPoints(
 	if (!FRVDGeometryBuilder::BuildPipeMesh(LocalPoints, Style, MeshData))
 	{
 		ClearSection(SectionIndex);
+		bLastBuildSucceeded = false;
+		LastLengthOrPerimeterCm = 0.0f;
+		LastAreaSquareMeters = 0.0f;
+		LastBuildSummary = FString::Printf(TEXT("失败: %s"), MeshData.FailureReason.IsEmpty() ? TEXT("管道控制点不足") : *MeshData.FailureReason);
 		return false;
 	}
 
@@ -455,7 +532,7 @@ bool URVDVectorMeshComponent::BuildPipeFromLocalPoints(
 	LastAreaSquareMeters = 0.0f;
 
 	UMaterialInterface* BaseMat = ResolveMaterialForSlot(Style.CustomMaterial, ERVDBuiltInMaterialSlot::PipeEnergy);
-	return CommitMeshDataToSection(
+	const bool bCommitted = CommitMeshDataToSection(
 		MeshData,
 		SectionIndex,
 		BaseMat,
@@ -464,6 +541,12 @@ bool URVDVectorMeshComponent::BuildPipeFromLocalPoints(
 		Style.Opacity,
 		Style.AnimSpeed,
 		1.0f);
+	bLastBuildSucceeded = bCommitted;
+	LastBuildSummary = bCommitted
+		? FString::Printf(TEXT("成功 | 3D管道 | %d 面 / %d 顶点 | 长 %.2fm | 管径 %.0fcm"),
+			MeshData.GetTriangleCount(), MeshData.Vertices.Num(), LastLengthOrPerimeterCm * 0.01f, Style.RadiusCm * 2.0f)
+		: TEXT("失败: 管道段提交失败");
+	return bCommitted;
 }
 
 bool URVDVectorMeshComponent::BuildPolygonFromWorldPoints(
@@ -515,6 +598,10 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 		if (OutlineSectionIndex >= 0) { ClearSection(OutlineSectionIndex); }
 		if (WallSectionIndex >= 0) { ClearSection(WallSectionIndex); }
 		if (TopCapSectionIndex >= 0) { ClearSection(TopCapSectionIndex); }
+		bLastBuildSucceeded = false;
+		LastLengthOrPerimeterCm = 0.0f;
+		LastAreaSquareMeters = 0.0f;
+		LastBuildSummary = FString::Printf(TEXT("失败: %s"), FillData.FailureReason.IsEmpty() ? TEXT("多边形点集不足或面积退化") : *FillData.FailureReason);
 		return false;
 	}
 
@@ -563,7 +650,8 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 
 	if (bWantWall && WallData.IsValidMesh())
 	{
-		UMaterialInterface* WallMat = ResolveMaterialForSlot(Style.WallMaterial, ERVDBuiltInMaterialSlot::PolygonWall);
+		const ERVDBuiltInMaterialSlot WallSlot = RVDPrimCompInternal::ResolvePolygonWallMaterialSlot(Style.WallStyle);
+		UMaterialInterface* WallMat = ResolveMaterialForSlot(Style.WallMaterial, WallSlot);
 		bAnyCommitted |= CommitMeshDataToSection(
 			WallData,
 			WallSectionIndex,
@@ -572,7 +660,11 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 			Style.EmissiveStrength * 1.15f,
 			Style.WallColor.A,
 			Style.WallScanSpeed,
-			Style.WallGradientPower);
+			Style.WallGradientPower,
+			0.0f,
+			0.52f,
+			Style.WallPatternScale,
+			Style.WallBackgroundFill);
 	}
 	else if (WallSectionIndex >= 0)
 	{
@@ -596,6 +688,13 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 		ClearSection(TopCapSectionIndex);
 	}
 
+	bLastBuildSucceeded = bAnyCommitted;
+	LastBuildSummary = bAnyCommitted
+		? FString::Printf(TEXT("成功 | 多边形(%s%s) | %d 面 / %d 顶点 | 周长 %.2fm | 净面积 %.1fm²"),
+			bWantWall ? TEXT("含围墙") : TEXT("平面"),
+			bWantTopCap ? TEXT("+顶盖") : TEXT(""),
+			GetTotalTriangleCount(), GetTotalVertexCount(), LastLengthOrPerimeterCm * 0.01f, LastAreaSquareMeters)
+		: TEXT("失败: 多边形无有效输出段");
 	return bAnyCommitted;
 }
 
@@ -606,6 +705,7 @@ void URVDVectorMeshComponent::ClearSection(const int32 SectionIndex)
 		ProcMeshComp->ClearMeshSection(SectionIndex);
 	}
 	SectionTriangleCounts.Remove(SectionIndex);
+	SectionVertexCounts.Remove(SectionIndex);
 }
 
 void URVDVectorMeshComponent::ClearAllSections()
@@ -615,12 +715,23 @@ void URVDVectorMeshComponent::ClearAllSections()
 		ProcMeshComp->ClearAllMeshSections();
 	}
 	SectionTriangleCounts.Reset();
+	SectionVertexCounts.Reset();
 }
 
 int32 URVDVectorMeshComponent::GetTotalTriangleCount() const
 {
 	int32 Sum = 0;
 	for (const TPair<int32, int32>& Pair : SectionTriangleCounts)
+	{
+		Sum += Pair.Value;
+	}
+	return Sum;
+}
+
+int32 URVDVectorMeshComponent::GetTotalVertexCount() const
+{
+	int32 Sum = 0;
+	for (const TPair<int32, int32>& Pair : SectionVertexCounts)
 	{
 		Sum += Pair.Value;
 	}

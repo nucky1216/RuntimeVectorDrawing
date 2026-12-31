@@ -21,6 +21,10 @@ enum class ERVDBuiltInMaterialSlot : uint8
 	PipeEnergy,
 	PolygonZone,
 	PolygonWall,
+	PolygonWallHexShield,
+	PolygonWallHazardStripe,
+	PolygonWallCrossGrid,
+	PolygonWallFogDotMatrix,
 	POIPulseRing
 };
 
@@ -131,7 +135,9 @@ public:
 		float AnimSpeed = 1.0f,
 		float ExtraScalarParam = 3.0f,
 		float PatternMode = 0.0f,
-		float DashRatio = 0.52f);
+		float DashRatio = 0.52f,
+		float PatternScaleUV = 1.0f,
+		float BackgroundFill = 0.22f);
 
 	UFUNCTION(BlueprintCallable, Category = "RVD|Mesh", meta = (DisplayName = "清除单个网格段"))
 	void ClearSection(int32 SectionIndex);
@@ -145,17 +151,34 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RVD|Mesh", meta = (DisplayName = "获取总三角面数"))
 	int32 GetTotalTriangleCount() const;
 
+	UFUNCTION(BlueprintPure, Category = "RVD|Mesh", meta = (DisplayName = "获取总顶点数"))
+	int32 GetTotalVertexCount() const;
+
 	UFUNCTION(BlueprintPure, Category = "RVD|Mesh", meta = (DisplayName = "获取最近一次构建长度或周长(cm)"))
 	float GetLastBuiltLengthOrPerimeterCm() const { return LastLengthOrPerimeterCm; }
 
 	UFUNCTION(BlueprintPure, Category = "RVD|Mesh", meta = (DisplayName = "获取最近一次构建净面积(平方米)"))
 	float GetLastBuiltAreaSquareMeters() const { return LastAreaSquareMeters; }
 
+	UFUNCTION(BlueprintPure, Category = "RVD|Mesh", meta = (DisplayName = "最近一次构建是否成功"))
+	bool GetLastBuildSucceeded() const { return bLastBuildSucceeded; }
+
+	UFUNCTION(BlueprintPure, Category = "RVD|Mesh", meta = (DisplayName = "获取最近一次构建摘要"))
+	FString GetLastBuildSummary() const { return LastBuildSummary; }
+
 	UProceduralMeshComponent* GetProceduralMeshComponent() const { return ProcMeshComp; }
+
+#if WITH_EDITOR
+	/** 编辑器中修改组件可视化属性（如 DefaultMaterialOverride）时触发，供宿主 Actor 实时重建 */
+	FSimpleMulticastDelegate OnEditorVisualPropertyChanged;
+#endif
 
 protected:
 	virtual void OnRegister() override;
 	virtual void OnComponentDestroyed(bool bDestroyingHierarchy) override;
+#if WITH_EDITOR
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+#endif
 
 private:
 	UProceduralMeshComponent* EnsureMeshComponent();
@@ -169,7 +192,9 @@ private:
 		float AnimSpeed,
 		float GridOrGradientScalar,
 		float PatternMode,
-		float DashRatio);
+		float DashRatio,
+		float PatternScaleUV,
+		float BackgroundFill);
 	void TransformWorldPointsToLocal(TConstArrayView<FVector> WorldPoints, TArray<FVector>& OutLocalPoints) const;
 
 	UPROPERTY(Transient)
@@ -183,7 +208,10 @@ private:
 
 	TMap<int32, TWeakObjectPtr<UMaterialInterface>> SectionMIDParentMap;
 	TMap<int32, int32> SectionTriangleCounts;
+	TMap<int32, int32> SectionVertexCounts;
 
 	float LastLengthOrPerimeterCm = 0.0f;
 	float LastAreaSquareMeters = 0.0f;
+	bool bLastBuildSucceeded = false;
+	FString LastBuildSummary;
 };

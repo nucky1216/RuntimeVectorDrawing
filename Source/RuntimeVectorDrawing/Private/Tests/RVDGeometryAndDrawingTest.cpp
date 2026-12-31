@@ -467,12 +467,16 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 {
-	const TCHAR* ExpectedPaths[6] = {
+	const TCHAR* ExpectedPaths[10] = {
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall.M_RVD_PolygonWall"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HexShield.M_RVD_PolygonWall_HexShield"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HazardStripe.M_RVD_PolygonWall_HazardStripe"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CrossGrid.M_RVD_PolygonWall_CrossGrid"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix.M_RVD_PolygonWall_FogDotMatrix"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing")
 	};
 
@@ -495,7 +499,11 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 			{
 				TestTrue(TEXT("围墙光幕材质应启用 TwoSided 确保内外两侧可见"), static_cast<bool>(Mat->TwoSided));
 				float DefaultGradPow = -1.0f;
-				TestTrue(TEXT("围墙材质必须暴露 GradientPower 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GradientPower")), DefaultGradPow));
+				float DefaultScaleUV = -1.0f;
+				float DefaultBgFill = -1.0f;
+				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 GradientPower 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GradientPower")), DefaultGradPow));
+				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 ScaleUV 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("ScaleUV")), DefaultScaleUV));
+				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 BackgroundFill 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BackgroundFill")), DefaultBgFill));
 			}
 			if (FCString::Strstr(Path, TEXT("ThroughWall")) != nullptr)
 			{
@@ -503,6 +511,70 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 			}
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDEditorPresetsAndWallStylesTest,
+	"RuntimeVectorDrawing.Editor.PresetsWallStylesAndDiagnostics",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
+{
+	UWorld* EditorWorld = UWorld::CreateWorld(EWorldType::Editor, false, FName(TEXT("RVDEditorPreviewTestWorld")));
+	if (!TestNotNull(TEXT("应成功创建独立 Editor World 用于编辑器预览自检"), EditorWorld))
+	{
+		return false;
+	}
+
+	ARVDVectorShapeActor* ShapeActor = EditorWorld->SpawnActor<ARVDVectorShapeActor>();
+	if (TestNotNull(TEXT("应成功生成 ARVDVectorShapeActor"), ShapeActor))
+	{
+		const ERVDEditorShapePreset AllPresets[6] = {
+			ERVDEditorShapePreset::RightAngle90,
+			ERVDEditorShapePreset::Hairpin30,
+			ERVDEditorShapePreset::SCurveSmooth,
+			ERVDEditorShapePreset::ClosedLoopTrack,
+			ERVDEditorShapePreset::SelfIntersectingFigure8,
+			ERVDEditorShapePreset::HologramWallWithCap
+		};
+
+		for (const ERVDEditorShapePreset Preset : AllPresets)
+		{
+			TestTrue(FString::Printf(TEXT("编辑器预设 %d 应构建成功"), static_cast<int32>(Preset)), ShapeActor->ApplyEditorPreset(Preset));
+			TestTrue(FString::Printf(TEXT("编辑器预设 %d 应产出三角面并同步诊断字段"), static_cast<int32>(Preset)),
+				ShapeActor->LastTriangleCount > 0 && ShapeActor->LastVertexCount > 0 && ShapeActor->LastLengthOrPerimeterMeters > 0.1f);
+		}
+
+		// 验证 5 套多边形围墙示例材质风格均可无报错切换并产出有效围墙+顶盖段
+		const ERVDPolygonWallStyle AllWallStyles[5] = {
+			ERVDPolygonWallStyle::HologramScan,
+			ERVDPolygonWallStyle::HexEnergyShield,
+			ERVDPolygonWallStyle::HazardStripe,
+			ERVDPolygonWallStyle::DualLayerCrossGrid,
+			ERVDPolygonWallStyle::FogDotMatrix
+		};
+		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap);
+		for (const ERVDPolygonWallStyle WallStyle : AllWallStyles)
+		{
+			ShapeActor->PolygonStyle.WallStyle = WallStyle;
+			TestTrue(FString::Printf(TEXT("围墙示例材质风格 %d 重建应成功"), static_cast<int32>(WallStyle)), ShapeActor->RebuildShape());
+			TestEqual(FString::Printf(TEXT("带底面+边框+围墙+顶盖时活跃段数应为 4 (风格 %d)"), static_cast<int32>(WallStyle)),
+				ShapeActor->LastActiveSectionCount, 4);
+		}
+	}
+
+	ARVDPOIActor* POIActor = EditorWorld->SpawnActor<ARVDPOIActor>();
+	if (TestNotNull(TEXT("应成功生成 ARVDPOIActor"), POIActor))
+	{
+		POIActor->POIStyle.Title = FText::FromString(TEXT("编辑器测试POI"));
+		POIActor->POIStyle.Subtitle = FText::FromString(TEXT("实时预览验证"));
+		POIActor->bShowBadgePreviewInEditor = true;
+		POIActor->RefreshVisuals();
+		TestTrue(TEXT("ARVDPOIActor 编辑器态刷新视觉应正常完成"), IsValid(POIActor));
+	}
+
+	EditorWorld->DestroyWorld(false);
 	return true;
 }
 

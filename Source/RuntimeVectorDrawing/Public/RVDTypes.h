@@ -36,6 +36,24 @@ enum class ERVDPrimitiveType : uint8
 	Polygon UMETA(DisplayName = "多边形面")
 };
 
+/** 编辑器快捷几何与样式测试预设（用于 ARVDVectorShapeActor 及调试面板一键验收） */
+UENUM(BlueprintType)
+enum class ERVDEditorShapePreset : uint8
+{
+	/** 90° 直角急弯宽条带 */
+	RightAngle90            UMETA(DisplayName = "90°直角急弯条带"),
+	/** 30° 锐角发卡弯（极限宽度防折叠穿模测试） */
+	Hairpin30               UMETA(DisplayName = "30°锐角发卡弯(防折叠测试)"),
+	/** S 形平滑样条弯道（Spline 采样测试） */
+	SCurveSmooth            UMETA(DisplayName = "S形平滑曲线(Spline)"),
+	/** 闭合环形赛道 */
+	ClosedLoopTrack         UMETA(DisplayName = "闭合环形赛道"),
+	/** 自交 8 字多边形（Clipper2 自交净化与无重面测试） */
+	SelfIntersectingFigure8 UMETA(DisplayName = "自交8字多边形(净化测试)"),
+	/** 带全息围墙与顶部封盖的 3D 电子围栏 */
+	HologramWallWithCap     UMETA(DisplayName = "3D电子围栏(围墙+顶盖)")
+};
+
 /** 条带拐角外侧连接样式（对应 UE::Geometry::EPolygonOffsetJoinType） */
 UENUM(BlueprintType)
 enum class ERVDRibbonJoinType : uint8
@@ -74,6 +92,22 @@ enum class ERVDRibbonPatternMode : uint8
 	Dotted      = 2 UMETA(DisplayName = "圆点虚线(Dotted)"),
 	/** 通体均匀柔和发光实线带 */
 	Solid       = 3 UMETA(DisplayName = "纯实线带(Solid)")
+};
+
+/** 多边形 3D 围墙内置示例材质风格（零外部依赖纯程序化 HLSL，参考 MapBorderCollection 经典边界风格） */
+UENUM(BlueprintType)
+enum class ERVDPolygonWallStyle : uint8
+{
+	/** 全息渐变扫描幕（底部接地亮边 + 自下而上渐变消散 + 上升扫描光带） */
+	HologramScan        = 0 UMETA(DisplayName = "全息渐变扫描幕(默认)"),
+	/** 蜂窝六边形能量护盾墙（解析 SDF 六边形网格 + 脉冲能量波） */
+	HexEnergyShield     = 1 UMETA(DisplayName = "蜂窝六边形能量盾"),
+	/** 45° 斜向警示光幕（滚动斜向警戒条纹 + 上下封边高亮） */
+	HazardStripe        = 2 UMETA(DisplayName = "斜向警示光幕"),
+	/** 双层视差科技网格墙（正交微网格 + 反向交错扫描光束与十字节点） */
+	DualLayerCrossGrid  = 3 UMETA(DisplayName = "双层视差科技网格"),
+	/** 柔雾波点矩阵边界幕（丝滑大气渐变光雾 + 规整科技点阵微光） */
+	FogDotMatrix        = 4 UMETA(DisplayName = "柔雾波点边界幕")
 };
 
 /** 矢量网格 UV 映射模式 */
@@ -283,19 +317,31 @@ struct RUNTIMEVECTORDRAWING_API FRVDPolygonStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "生成顶部封闭盖板(带盖)", EditCondition = "WallHeightCm > 0"))
 	bool bGenerateTopCap = false;
 
+	/** 围墙/光幕内置示例材质风格（当自定义 WallMaterial 留空时生效，支持编辑器与运行时一键切换） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙示例材质风格", EditCondition = "WallHeightCm > 0"))
+	ERVDPolygonWallStyle WallStyle = ERVDPolygonWallStyle::HologramScan;
+
 	/** 围墙/光幕主色 */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙颜色", EditCondition = "WallHeightCm > 0"))
 	FLinearColor WallColor = FLinearColor(0.18f, 0.72f, 1.0f, 0.80f);
 
-	/** 围墙自下而上渐变消散指数（参考 PathTracer M_PT_Gradient；值越小上部越实，值越大顶部越柔和透明） */
+	/** 围墙自下而上渐变消散指数（参考 PathTracer M_PT_Gradient / MapBorder TopFade；值越小上部越实，值越大顶部越柔和透明） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙垂直渐变衰减指数", ClampMin = "0.2", ClampMax = "6.0", EditCondition = "WallHeightCm > 0"))
 	float WallGradientPower = 1.65f;
 
-	/** 围墙垂直扫描光带移动速度（0=静止渐变光墙） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙扫描光带速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "WallHeightCm > 0"))
+	/** 围墙动画/扫描光带移动速度（0=静止渐变光墙） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙动效速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "WallHeightCm > 0"))
 	float WallScanSpeed = 0.55f;
 
-	/** 可选自定义围墙材质（留空自动加载插件内置 M_RVD_PolygonWall 垂直渐变光幕材质） */
+	/** 围墙纹样平铺密度缩放（驱动六边形/斜纹/网格/点阵 ScaleUV，值越大图案越密） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙纹样密度缩放", ClampMin = "0.2", ClampMax = "8.0", EditCondition = "WallHeightCm > 0"))
+	float WallPatternScale = 1.0f;
+
+	/** 围墙底幕半透填充度（参考 MapBorderCollection BackgroundFill，控制图案缝隙处的半透衬底） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙底幕填充度", ClampMin = "0.0", ClampMax = "1.0", EditCondition = "WallHeightCm > 0"))
+	float WallBackgroundFill = 0.22f;
+
+	/** 可选自定义围墙材质（留空按 WallStyle 加载内置示例材质；也可直接指定项目任意边界材质如 MapBorderCollection 实例） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义围墙材质"))
 	TSoftObjectPtr<UMaterialInterface> WallMaterial;
 

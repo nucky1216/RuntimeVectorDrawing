@@ -56,11 +56,18 @@ class RUNTIMEVECTORDRAWING_API ARVDPOIActor : public AActor
 public:
 	ARVDPOIActor();
 
+	/** 编辑器调试预览台生成的临时预览 Actor 统一标签 */
+	static const FName EditorPreviewActorTag;
+
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|POI", meta = (DisplayName = "POI点位样式"))
 	FRVDPOIStyle POIStyle;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RVD|POI", meta = (DisplayName = "图元唯一ID"))
 	FGuid ItemId;
+
+	/** 编辑器非 PIE 视口下是否以 3D World 空间实时预览 UMG 标牌（进入游戏/PIE 自动切回 Screen 空间） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|EditorPreview", meta = (DisplayName = "编辑器态预览标牌"))
+	bool bShowBadgePreviewInEditor = true;
 
 	UPROPERTY(BlueprintAssignable, Category = "RVD|POI|Event", meta = (DisplayName = "点击POI点位回调"))
 	FOnRVDPOIClicked OnPOIClicked;
@@ -77,6 +84,9 @@ protected:
 	virtual void OnConstruction(const FTransform& Transform) override;
 	virtual void BeginPlay() override;
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+#if WITH_EDITOR
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
+#endif
 
 private:
 	void EnsureDefaultMeshes();
