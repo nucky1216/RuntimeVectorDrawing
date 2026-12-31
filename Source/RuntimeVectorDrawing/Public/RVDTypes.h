@@ -130,8 +130,8 @@ enum class ERVDPolygonWallStyle : uint8
 	FogDotMatrix        = 4 UMETA(DisplayName = "柔雾波点边界幕"),
 	/** 垂直能量光柱幕帘（参考 MapBorder M_Border_Anim_C，高密度纵向流光幕帘 + 接地辉光） */
 	EnergyCurtain       = 5 UMETA(DisplayName = "垂直能量光柱幕帘"),
-	/** 智慧城市光针边界（参考图 1:1 复刻：高能白青霓虹底边 + 干净玻璃幕 + 清晰腰部上沿细线 + 刺破上沿的拐角垂直光针与柔光柱） */
-	SmartCityBoundary   = 6 UMETA(DisplayName = "智慧城市光针边界(复刻)")
+	/** 智慧城市光针频谱边界（参考图 1:1 复刻：高能白青霓虹底边 + 随机跳动音乐频谱像素方块幕 + 清晰腰部上沿细线 + 刺破上沿的拐角垂直光针与柔光柱） */
+	SmartCityBoundary   = 6 UMETA(DisplayName = "智慧城市光针频谱边界(复刻)")
 };
 
 /** 区域地面填充内置示例材质风格（适用于多边形面与圆形/椭圆区域） */

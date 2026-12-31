@@ -523,6 +523,13 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 BackgroundFill 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BackgroundFill")), DefaultBgFill));
 				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 CornerBeamStrength 参数以在墙角呈现纯材质光柱"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("CornerBeamStrength")), DefaultBeamStr));
 				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 CornerBeamWidthCm 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("CornerBeamWidthCm")), DefaultBeamW));
+				if (FCString::Strstr(Path, TEXT("CityBoundary")) != nullptr)
+				{
+					float DefaultSpecStr = -1.0f;
+					float DefaultSpecRows = -1.0f;
+					TestTrue(TEXT("智慧城市边界墙材质必须暴露 SpectrumStrength 参数以呈现动态频谱像素块"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("SpectrumStrength")), DefaultSpecStr));
+					TestTrue(TEXT("智慧城市边界墙材质必须暴露 SpectrumRows 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("SpectrumRows")), DefaultSpecRows));
+				}
 			}
 			if (FCString::Strstr(Path, TEXT("RadarSweep")) != nullptr)
 			{
@@ -544,7 +551,7 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 20 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
 			PresetTable->GetRowMap().Num() >= 20);
 
-		const TCHAR* SearchTerms[6] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("螺旋") };
+		const TCHAR* SearchTerms[7] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("频谱"), TEXT("螺旋") };
 		for (const TCHAR* Term : SearchTerms)
 		{
 			TArray<FRVDMaterialPresetRow> Matches;

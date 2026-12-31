@@ -154,16 +154,16 @@
 | `fillColor` | color | 半透蓝 | 底面填充色 |
 | `wallHeightCm` / `wallHeight` | number | `0` | 垂直拉伸 3D 围墙高度（`>1cm` 自动拉伸外环与孔洞围墙） |
 | `topCap` / `generateTopCap` | bool | `false` | 围墙顶部是否封闭盖板形成完整 3D 多边形柱体 |
-| `wallStyle` | string | `"HologramScan"` / `"HexEnergyShield"` / `"HazardStripe"` / `"DualLayerCrossGrid"` / `"FogDotMatrix"` / `"EnergyCurtain"` / `"SmartCityBoundary"` | 内置 **7 套**围墙光幕风格（均支持在真实转角处纯材质渲染墙角光柱；`SmartCityBoundary` 为 1:1 智慧城市光针边界复刻；亦支持中文关键字如 `"蜂窝"`、`"斜纹"`、`"智慧城市"`、`"光针"`） |
+| `wallStyle` | string | `"HologramScan"` / `"HexEnergyShield"` / `"HazardStripe"` / `"DualLayerCrossGrid"` / `"FogDotMatrix"` / `"EnergyCurtain"` / `"SmartCityBoundary"` | 内置 **7 套**围墙光幕风格（均支持在真实转角处纯材质渲染墙角光柱；`SmartCityBoundary` 为 1:1 智慧城市光针频谱边界复刻，表面内置随机增长回落跳动的音乐频谱像素方块矩阵；亦支持中文关键字如 `"蜂窝"`、`"斜纹"`、`"智慧城市"`、`"光针"`、`"频谱"`） |
 | `wallColor` | color | 科技青蓝 | 围墙光幕主色 |
-| `wallGradientPower` / `wallScanSpeed` / `wallPatternScale` / `wallBackgroundFill` | number | `1.8` / `0.55` / `1.0` / `0.35` | 围墙垂直渐隐幂次、动效速度、纹样缩放、底雾填充强度 |
+| `wallGradientPower` / `wallScanSpeed` / `wallPatternScale` / `wallBackgroundFill` | number | `1.8` / `0.55` / `1.0` / `0.35` | 围墙垂直渐隐幂次、动效/频谱跳动速度（`SmartCityBoundary` 设 `0` 冻结、默认 `1.15` 随机跳动）、纹样/频谱列密度缩放、底雾填充强度 |
 | `cornerBeams` / `enableCornerBeams` | bool | `true` | 是否在多边形墙面真实转角处以**纯材质 `UV1` 距离通道**表现竖向尖针光束与外溢柔光（零额外几何体，且不在线/点/圆形上出现） |
 | `cornerBeamStrength` | number | `1.25` | 多边形墙角光柱发光强度（推荐 `SmartCityBoundary` 设 `1.6 ~ 2.0`） |
 | `cornerBeamWidthCm` | number | `48.0` | 多边形墙角光柱物理横向扩散宽度（cm，推荐 `38 ~ 52`） |
 | `drawOutline` / `outlineWidthCm` / `outlineColor` | bool/num/color | `true` / `20` | 是否生成闭合无折叠高光边框 |
 | `fillMaterial` / `wallMaterial` / `outlineMaterial` | string | `""` | 分别覆写底面/围墙/边框自定义材质路径 |
 
-**完整示例：智慧城市光针边界围墙（1:1 复刻风格，凹 L 形 6 个真实转角自动生成墙角光针与柔光柱）**
+**完整示例：智慧城市光针频谱边界围墙（1:1 复刻风格，凹 L 形 6 个真实转角自动生成墙角光针与柔光柱，表面内置随机跳动音乐频谱像素块）**
 ```json
 {
   "type": "polygon",
@@ -177,7 +177,7 @@
     "topCap": false,
     "wallStyle": "SmartCityBoundary",
     "wallColor": "#1AC7FFEB",
-    "wallScanSpeed": 0.0,
+    "wallScanSpeed": 1.15,
     "cornerBeams": true,
     "cornerBeamStrength": 1.85,
     "cornerBeamWidthCm": 42,
@@ -524,5 +524,5 @@ MeshComp->BuildCircleEllipseFromWorldCenter(Center, CircleStyle, /*Fill=*/ 6, /*
 | `Wall_CrossGrid` | 双层视差科技网格墙 | `Wall` | `M_RVD_PolygonWall_CrossGrid` | `围墙, 网格, 双层, 视差, 十字, cross, grid` |
 | `Wall_FogDotMatrix` | 柔雾波点边界幕墙 | `Wall` | `M_RVD_PolygonWall_FogDotMatrix` | `围墙, 柔雾, 波点, 点阵, 洁净, fog, dots` |
 | `Wall_EnergyCurtain` | 垂直能量光柱幕帘墙 | `Wall` | `M_RVD_PolygonWall_EnergyCurtain` | `围墙, 光柱, 幕帘, 光雨, curtain, beam` |
-| `Wall_SmartCityBoundary` | 智慧城市光针边界墙(复刻) | `Wall` | `M_RVD_PolygonWall_CityBoundary` | `围墙, 智慧城市, 城市, 边界, 光针, 光柱, 大屏, 霓虹, 蓝光, city, boundary, spire, neon, beam` |
+| `Wall_SmartCityBoundary` | 智慧城市光针频谱边界墙(复刻) | `Wall` | `M_RVD_PolygonWall_CityBoundary` | `围墙, 智慧城市, 城市, 边界, 光针, 光柱, 频谱, 像素, 方块, 跳动, 大屏, 霓虹, 蓝光, city, boundary, spire, spectrum, eq, pixel, neon, beam` |
 | `POI_RadarPulse` | POI地面脉冲雷达圆环 | `POI` | `M_RVD_POIPulseRing` | `POI, 点位, 锚点, 脉冲, 波纹, pulse, ring` |

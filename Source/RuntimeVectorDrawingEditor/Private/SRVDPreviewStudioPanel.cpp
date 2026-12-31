@@ -762,7 +762,7 @@ FReply SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked(const ERVDPolygonW
 			ShapeActor->PolygonStyle.WallHeightCm = FMath::Max(ShapeActor->PolygonStyle.WallHeightCm, 380.0f);
 			ShapeActor->PolygonStyle.bGenerateTopCap = false;
 			ShapeActor->PolygonStyle.bDrawOutline = false;
-			ShapeActor->PolygonStyle.WallScanSpeed = 0.0f;
+			ShapeActor->PolygonStyle.WallScanSpeed = 1.15f;
 			ShapeActor->PolygonStyle.bEnableCornerBeams = true;
 			ShapeActor->PolygonStyle.CornerBeamStrength = 1.85f;
 			ShapeActor->PolygonStyle.CornerBeamWidthCm = 42.0f;

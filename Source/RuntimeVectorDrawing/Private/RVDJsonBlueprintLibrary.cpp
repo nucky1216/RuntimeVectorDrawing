@@ -250,7 +250,7 @@ namespace RVDJsonInternal
 
 	static ERVDPolygonWallStyle ParseWallStyle(const FString& Str, const ERVDPolygonWallStyle DefaultVal)
 	{
-		if (Str.Contains(TEXT("City"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Boundary"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Spire"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("智慧城市")) || Str.Contains(TEXT("光针")) || Str.Contains(TEXT("边界"))) return ERVDPolygonWallStyle::SmartCityBoundary;
+		if (Str.Contains(TEXT("City"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Boundary"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Spire"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Spectrum"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("智慧城市")) || Str.Contains(TEXT("光针")) || Str.Contains(TEXT("频谱")) || Str.Contains(TEXT("边界"))) return ERVDPolygonWallStyle::SmartCityBoundary;
 		if (Str.Contains(TEXT("Hex"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("蜂窝"))) return ERVDPolygonWallStyle::HexEnergyShield;
 		if (Str.Contains(TEXT("Hazard"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Stripe"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("警示")) || Str.Contains(TEXT("斜纹"))) return ERVDPolygonWallStyle::HazardStripe;
 		if (Str.Contains(TEXT("Cross"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Grid"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("网格"))) return ERVDPolygonWallStyle::DualLayerCrossGrid;
@@ -1101,7 +1101,7 @@ FString URVDJsonBlueprintLibrary::GetExampleJsonString(const ERVDPrimitiveType P
 			"    \"topCap\": false,\n"
 			"    \"wallStyle\": \"SmartCityBoundary\",\n"
 			"    \"wallColor\": \"#1AC7FFEB\",\n"
-			"    \"wallScanSpeed\": 0.0,\n"
+			"    \"wallScanSpeed\": 1.15,\n"
 			"    \"cornerBeams\": true,\n"
 			"    \"cornerBeamStrength\": 1.85,\n"
 			"    \"cornerBeamWidthCm\": 42,\n"

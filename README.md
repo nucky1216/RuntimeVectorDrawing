@@ -152,7 +152,7 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
 ```
 > 若绘制正圆，只需将 `"type"` 设为 `"circle"` 并填 `"radiusCm": 450`；若绘制空心环带区域，设置 `"innerHoleRatio": 0.45`（范围 `0 ~ 0.92`）即可。
 
-#### 示例 3：智慧城市光针边界多边形围墙（Polygon，纯材质拐角垂直光柱）
+#### 示例 3：智慧城市光针频谱边界多边形围墙（Polygon，纯材质拐角光针 + 动态音乐频谱像素块）
 ```json
 {
   "type": "polygon",
@@ -163,7 +163,7 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
     "topCap": false,
     "wallStyle": "SmartCityBoundary",
     "wallColor": "#1AC7FFEB",
-    "wallScanSpeed": 0.0,
+    "wallScanSpeed": 1.15,
     "cornerBeams": true,
     "cornerBeamStrength": 1.85,
     "cornerBeamWidthCm": 42,
@@ -245,7 +245,7 @@ void SpawnViaNativeJson(const UObject* WorldContext)
 | **3D围墙** | `M_RVD_PolygonWall_CrossGrid` | `Wall_CrossGrid` | 网格、双层、视差、十字、科技、cross、grid |
 | **3D围墙** | `M_RVD_PolygonWall_FogDotMatrix` | `Wall_FogDotMatrix` | 柔雾、波点、点阵、洁净、都市、fog、dots |
 | **3D围墙** | `M_RVD_PolygonWall_EnergyCurtain` | `Wall_EnergyCurtain` | 光柱、幕帘、光雨、垂直、curtain、beam |
-| **3D围墙** | `M_RVD_PolygonWall_CityBoundary` | `Wall_SmartCityBoundary` | 智慧城市、边界、光针、光柱、霓虹、city、spire |
+| **3D围墙** | `M_RVD_PolygonWall_CityBoundary` | `Wall_SmartCityBoundary` | 智慧城市、边界、光针、光柱、频谱、像素、方块、跳动、city、spire、spectrum、eq |
 | **POI** | `M_RVD_POIPulseRing` | `POI_RadarPulse` | POI、点位、锚点、脉冲、波纹、雷达 |
 
 ### 一键重新烘焙全部 16 套材质与预设 DataTable

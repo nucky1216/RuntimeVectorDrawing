@@ -793,10 +793,10 @@ namespace RVDMatBuilderInternal
 
 	/**
 	 * 11.5) 多边形 3D 围墙示例 7 — 智慧城市光针边界（M_RVD_PolygonWall_CityBoundary，1:1 复刻大屏参考图）：
-	 * - 双层高度结构：主玻璃光幕占 0.00 ~ 0.56（粗亮过曝白青底灯带 -> 纯净向上渐隐青蓝玻璃幕 -> 清晰纤细白青上沿框线）；
-	 * - 上沿之上 0.56 ~ 1.00 大面积通透隐形薄雾，唯独在多边形真实拐角（UV1 归零处）由极细高能白光针 + 垂直柔光柱晕
-	 *   刺破上沿框线继续向上延伸至顶端并尖锐消散；
-	 * - 完全在单层多边形墙面材质实现，零额外几何体，支持与全部现有参数（WallColor / GradientPower / CornerBeamStrength / CornerBeamWidthCm）联动。
+	 * - 双层高度结构：主玻璃光幕占 0.00 ~ 0.56（粗亮过曝白青底灯带 -> 半透渐隐青蓝玻璃幕 + 动态音乐频谱像素方块矩阵 -> 清晰纤细白青上沿框线）；
+	 * - 频谱像素块：在底灯带与腰部上沿线之间生成一列列横向扁矩形 LED 像素块，每列拥有独立伪随机节拍，随时间随机增长、回落跳动（ScanSpeed=0 静止，ScaleUV 控制列密度，SpectrumRows 控制层数，带 fwidth 远景抗闪烁滤波）；
+	 * - 上沿之上 0.56 ~ 1.00 大面积通透隐形薄雾，唯独在多边形真实拐角（UV1 归零处）由极细高能白光针 + 垂直柔光柱晕刺破上沿框线继续向上延伸至顶端并尖锐消散；
+	 * - 完全在单层多边形墙面材质实现，零额外几何体，支持与全部现有参数（WallColor / GradientPower / WallScanSpeed / WallPatternScale / CornerBeamStrength / CornerBeamWidthCm）联动。
 	 */
 	static bool BuildPolygonWallCityBoundaryMaterial(const FString& AssetName)
 	{
@@ -815,12 +815,14 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.35f, -700, -40);
 		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.90f, -700, 50);
 		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), 1.45f, -700, 140);
-		UMaterialExpressionScalarParameter* ScanSpeedParam = AddScalarParam(Mat, TEXT("ScanSpeed"), 0.0f, -700, 230);
+		UMaterialExpressionScalarParameter* ScanSpeedParam = AddScalarParam(Mat, TEXT("ScanSpeed"), 1.15f, -700, 230);
 		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 320);
-		UMaterialExpressionScalarParameter* BackgroundFillParam = AddScalarParam(Mat, TEXT("BackgroundFill"), 0.25f, -700, 410);
+		UMaterialExpressionScalarParameter* BackgroundFillParam = AddScalarParam(Mat, TEXT("BackgroundFill"), 0.30f, -700, 410);
 		UMaterialExpressionScalarParameter* CornerBeamStrengthParam = AddScalarParam(Mat, TEXT("CornerBeamStrength"), 1.85f, -700, 500);
 		UMaterialExpressionScalarParameter* CornerBeamWidthParam = AddScalarParam(Mat, TEXT("CornerBeamWidthCm"), 42.0f, -700, 590);
 		UMaterialExpressionScalarParameter* MainWallHeightRatioParam = AddScalarParam(Mat, TEXT("MainWallHeightRatio"), 0.56f, -700, 680);
+		UMaterialExpressionScalarParameter* SpectrumStrengthParam = AddScalarParam(Mat, TEXT("SpectrumStrength"), 1.0f, -700, 770);
+		UMaterialExpressionScalarParameter* SpectrumRowsParam = AddScalarParam(Mat, TEXT("SpectrumRows"), 8.0f, -700, 860);
 
 		UMaterialExpressionCustom* WallCustom = AddExpr<UMaterialExpressionCustom>(Mat, -360, 140);
 		WallCustom->Description = TEXT("RVD_PolygonWall_SmartCityBoundary");
@@ -836,6 +838,8 @@ namespace RVDMatBuilderInternal
 		AddCustomInput(WallCustom, TEXT("CornerBeamStrength"), CornerBeamStrengthParam);
 		AddCustomInput(WallCustom, TEXT("CornerBeamWidthCm"), CornerBeamWidthParam);
 		AddCustomInput(WallCustom, TEXT("MainWallHeightRatio"), MainWallHeightRatioParam);
+		AddCustomInput(WallCustom, TEXT("SpectrumStrength"), SpectrumStrengthParam);
+		AddCustomInput(WallCustom, TEXT("SpectrumRows"), SpectrumRowsParam);
 		AddCustomInput(WallCustom, TEXT("BaseColor"), VertColor);
 		AddCustomInput(WallCustom, TEXT("TintColor"), ColorParam);
 		WallCustom->Code = TEXT(
@@ -846,15 +850,59 @@ namespace RVDMatBuilderInternal
 			"// 1) 底层高能白青霓虹底灯带 + 饱满青色柔光裙\n"
 			"float baseCore = 1.0 - smoothstep(0.0, max(0.052, hDeriv * 2.2), h);\n"
 			"float baseHalo = exp(-h / 0.13) * (1.0 - smoothstep(0.24, midH, h));\n"
-			"// 2) 下层纯净半透青蓝玻璃幕 (0 .. midH) + 纤细锐利白青上沿框线\n"
+			"// 2) 下层半透青蓝玻璃幕 (0 .. midH) + 纤细锐利白青上沿框线\n"
 			"float hInWall = saturate(h / midH);\n"
 			"float belowMid = 1.0 - smoothstep(midH - max(0.008, hDeriv * 1.2), midH + max(0.010, hDeriv * 1.4), h);\n"
 			"float glassGrad = pow(max(1.0 - hInWall, 0.001), clamp(GradientPower, 0.3, 4.0) * 0.58) * belowMid;\n"
 			"float midRimLine = 1.0 - smoothstep(max(0.0045, hDeriv * 0.65), max(0.018, hDeriv * 2.1), abs(h - midH));\n"
-			"// 极克制的可选慢速柔光（ScanSpeed==0 时完全静止纯净）\n"
-			"float scanActive = step(0.001, abs(ScanSpeed));\n"
-			"float scanPhase = frac(hInWall - Time * ScanSpeed);\n"
-			"float gentleWave = smoothstep(0.0, 0.12, scanPhase) * (1.0 - smoothstep(0.12, 0.38, scanPhase)) * belowMid * scanActive * 0.18;\n"
+			"// 2.5) 围墙表面细腻音乐频谱像素方块矩阵（高密扁矩形 LED 块，每列独立随机增长/回落跳动）\n"
+			"float eqBot = 0.045;\n"
+			"float eqTop = max(midH - 0.016, eqBot + 0.10);\n"
+			"float eqV = saturate((h - eqBot) / (eqTop - eqBot));\n"
+			"float eqRegion = smoothstep(eqBot - 0.010, eqBot + 0.018, h) * belowMid;\n"
+			"float uSpec = UV.x * 8.5 * max(ScaleUV, 0.25);\n"
+			"float numRows = clamp(SpectrumRows, 4.0, 16.0);\n"
+			"float rowCoord = eqV * numRows;\n"
+			"float colIdx = floor(uSpec);\n"
+			"float rowIdx = floor(rowCoord);\n"
+			"float cellU = frac(uSpec);\n"
+			"float cellV = frac(rowCoord);\n"
+			"float seed1 = frac(sin(colIdx * 127.1 + 311.7) * 43758.5453);\n"
+			"float seed2 = frac(sin(colIdx * 269.5 + 183.3) * 43758.5453);\n"
+			"float seed3 = frac(sin(colIdx * 419.2 + 74.7) * 43758.5453);\n"
+			"float eqSpeed = abs(ScanSpeed);\n"
+			"float tMain = Time * (1.55 + seed1 * 2.25) * eqSpeed + seed2 * 41.3;\n"
+			"float b0 = floor(tMain);\n"
+			"float b1 = b0 + 1.0;\n"
+			"float h0 = frac(sin(colIdx * 91.7 + b0 * 37.3 + 11.4) * 43758.5453);\n"
+			"float h1 = frac(sin(colIdx * 91.7 + b1 * 37.3 + 11.4) * 43758.5453);\n"
+			"float mainLevel = lerp(h0, h1, smoothstep(0.0, 0.72, frac(tMain)));\n"
+			"float tFast = Time * (2.8 + seed3 * 3.0) * eqSpeed + seed1 * 19.7;\n"
+			"float f0 = floor(tFast);\n"
+			"float hf0 = frac(sin(colIdx * 47.3 + f0 * 61.9 + 5.1) * 43758.5453);\n"
+			"float hf1 = frac(sin(colIdx * 47.3 + (f0 + 1.0) * 61.9 + 5.1) * 43758.5453);\n"
+			"float fastLevel = lerp(hf0, hf1, smoothstep(0.0, 0.76, frac(tFast)));\n"
+			"float waveEnv = 0.5 + 0.5 * sin(colIdx * 0.42 - Time * eqSpeed * 1.1 + seed2 * 6.28318);\n"
+			"float rawLevel = mainLevel * 0.64 + fastLevel * 0.24 + waveEnv * 0.12;\n"
+			"float colLevel = clamp(0.10 + pow(max(rawLevel, 0.001), 1.30) * 0.88, 0.10, 0.96);\n"
+			"float duSpec = fwidth(uSpec);\n"
+			"float dvSpec = fwidth(rowCoord);\n"
+			"float specDetail = 1.0 - smoothstep(0.16, 0.48, max(duSpec, dvSpec));\n"
+			"float aaU = clamp(duSpec * 0.80, 0.015, 0.075);\n"
+			"float aaV = clamp(dvSpec * 0.80, 0.018, 0.085);\n"
+			"float boxU = smoothstep(0.08 - aaU, 0.08 + aaU, cellU) * (1.0 - smoothstep(0.92 - aaU, 0.92 + aaU, cellU));\n"
+			"float boxV = smoothstep(0.10 - aaV, 0.10 + aaV, cellV) * (1.0 - smoothstep(0.90 - aaV, 0.90 + aaV, cellV));\n"
+			"float cellBox = boxU * boxV;\n"
+			"float rowNorm = (rowIdx + 0.5) / numRows;\n"
+			"float cellLit = 1.0 - smoothstep(colLevel - 0.05, colLevel + 0.05, rowNorm);\n"
+			"float peakCell = (1.0 - smoothstep(0.0, 1.0 / numRows, abs(rowNorm - colLevel))) * step(0.16, colLevel);\n"
+			"float rowDepthFade = pow(max(1.0 - rowNorm * 0.72, 0.05), 0.85);\n"
+			"float specStr = saturate(SpectrumStrength);\n"
+			"float specActive = cellBox * cellLit * rowDepthFade * eqRegion * specDetail * specStr;\n"
+			"float specPeak = cellBox * peakCell * rowDepthFade * eqRegion * specDetail * specStr;\n"
+			"float specDimSlot = cellBox * (1.0 - cellLit) * (1.0 - rowNorm * 0.75) * 0.07 * eqRegion * specDetail * specStr;\n"
+			"float specFarAvg = (1.0 - smoothstep(0.22, 0.72, eqV)) * 0.22 * eqRegion * (1.0 - specDetail) * specStr;\n"
+			"float specGapCarve = (1.0 - cellBox) * eqRegion * specDetail * specStr;\n"
 			"// 3) 上沿之上大面积隐形薄雾 (midH .. 1.0)，让主体清晰在 midH 细白线收口\n"
 			"float aboveMist = (1.0 - smoothstep(midH, min(1.0, midH + 0.24), h)) * (1.0 - belowMid) * (0.10 + bg * 0.14);\n"
 			"// 4) 刺破上沿直插天际的拐角光针 + 柔光柱晕 (仅在多边形真实拐角 UV1 归零处)\n"
@@ -870,14 +918,15 @@ namespace RVDMatBuilderInternal
 			"float plumeVFade = pow(max(1.0 - h, 0.001), 0.85) * (1.0 - smoothstep(0.84, 1.0, h));\n"
 			"float needleAdd = (cornerNeedle * needleVFade + crossSpark) * beamStr;\n"
 			"float plumeAdd = cornerPlume * plumeVFade * beamStr;\n"
-			"// 5) 合成高对比白青霓虹输出\n"
-			"float wallAlpha = glassGrad * (0.34 + bg * 0.38) + baseHalo * 0.52 + baseCore * 0.88 + midRimLine * 0.78 + gentleWave + aboveMist;\n"
+			"// 5) 合成高对比白青霓虹 + 通透青蓝频谱方块输出\n"
+			"float carvedGlass = glassGrad * lerp(1.0, 0.84, specGapCarve);\n"
+			"float wallAlpha = carvedGlass * (0.30 + bg * 0.32) + specActive * 0.42 + specPeak * 0.20 + specDimSlot + specFarAvg + baseHalo * 0.48 + baseCore * 0.90 + midRimLine * 0.80 + aboveMist;\n"
 			"float finalAlpha = saturate(wallAlpha + needleAdd * 0.88 + plumeAdd * 0.44);\n"
-			"float wallLum = 0.72 + baseHalo * 0.48 + baseCore * 1.65 + midRimLine * 0.95 + gentleWave * 0.40;\n"
+			"float wallLum = 0.70 + specActive * 0.55 + specPeak * 0.48 + specDimSlot * 0.22 + specFarAvg * 0.30 + baseHalo * 0.46 + baseCore * 1.68 + midRimLine * 0.96;\n"
 			"float finalLum = wallLum + needleAdd * 1.25 + plumeAdd * 0.46;\n"
 			"float3 baseCol = BaseColor.rgb * TintColor.rgb;\n"
 			"float3 hotWhiteCyan = lerp(baseCol, float3(0.95, 0.995, 1.0), 0.88);\n"
-			"float whiteMix = saturate(baseCore * 0.92 + midRimLine * 0.82 + needleAdd * 0.82 + plumeAdd * 0.22 + baseHalo * 0.18);\n"
+			"float whiteMix = saturate(baseCore * 0.92 + midRimLine * 0.82 + needleAdd * 0.82 + plumeAdd * 0.22 + baseHalo * 0.16 + specActive * 0.09 + specPeak * 0.28);\n"
 			"float3 outRGB = lerp(baseCol, hotWhiteCyan, whiteMix) * finalLum;\n"
 			"return float4(outRGB, finalAlpha);\n"
 		);
@@ -1374,11 +1423,11 @@ namespace RVDMatBuilderInternal
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain"),
 			FLinearColor(0.16f, 0.84f, 0.96f, 0.84f), 1.06f, 0.84f, 0.65f, 1.0f);
 
-		AddPreset(TEXT("Wall_SmartCityBoundary"), TEXT("智慧城市光针边界墙(复刻)"), ERVDMaterialCategory::Wall,
-			TEXT("围墙,智慧城市,城市,边界,光针,光柱,大屏,霓虹,蓝光,city,boundary,spire,neon,beam"),
-			TEXT("1:1 复刻智慧城市边界：粗亮白青霓虹底带 + 纯净渐隐玻璃幕 + 清晰腰部上沿细线 + 刺破上沿的拐角垂直光针与柔光柱"),
+		AddPreset(TEXT("Wall_SmartCityBoundary"), TEXT("智慧城市光针频谱边界墙(复刻)"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,智慧城市,城市,边界,光针,光柱,频谱,像素,方块,跳动,大屏,霓虹,蓝光,city,boundary,spire,spectrum,eq,pixel,neon,beam"),
+			TEXT("1:1 复刻智慧城市边界：粗亮白青霓虹底带 + 随机跳动音乐频谱像素方块幕 + 清晰腰部上沿细线 + 刺破上沿的拐角垂直光针与柔光柱"),
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CityBoundary.M_RVD_PolygonWall_CityBoundary"),
-			FLinearColor(0.10f, 0.78f, 1.0f, 0.92f), 1.35f, 0.90f, 0.0f, 1.0f);
+			FLinearColor(0.10f, 0.78f, 1.0f, 0.92f), 1.35f, 0.90f, 1.15f, 1.0f);
 
 		// ---- POI 类 (1) ----
 		AddPreset(TEXT("POI_RadarPulse"), TEXT("POI地面脉冲雷达圆环"), ERVDMaterialCategory::POI,
