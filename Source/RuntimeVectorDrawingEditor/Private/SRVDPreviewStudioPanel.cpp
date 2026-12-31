@@ -7,11 +7,14 @@
 #include "EditorViewportClient.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/PlatformApplicationMisc.h"
 #include "IDetailsView.h"
 #include "LevelEditorViewport.h"
 #include "Modules/ModuleManager.h"
 #include "PropertyEditorModule.h"
+#include "RVDJsonBlueprintLibrary.h"
 #include "RVDMaterialAssetsBuilderCommandlet.h"
+#include "RVDMaterialPresetLibrary.h"
 #include "RVDPOIActor.h"
 #include "RVDPrimitivesComponent.h"
 #include "RVDVectorShapeActor.h"
@@ -20,6 +23,7 @@
 #include "Styling/AppStyle.h"
 #include "UObject/UObjectGlobals.h"
 #include "Widgets/Input/SButton.h"
+#include "Widgets/Input/SEditableTextBox.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
@@ -41,6 +45,20 @@ namespace RVDStudioInternal
 		return Actor->IsA<ARVDVectorShapeActor>()
 			|| Actor->IsA<ARVDPOIActor>()
 			|| Actor->FindComponentByClass<URVDVectorMeshComponent>() != nullptr;
+	}
+
+	static FString GetCategoryShortLabel(const ERVDMaterialCategory Category)
+	{
+		switch (Category)
+		{
+		case ERVDMaterialCategory::Ribbon:     return TEXT("条带");
+		case ERVDMaterialCategory::Pipe:       return TEXT("管道");
+		case ERVDMaterialCategory::ZoneFill:   return TEXT("底面");
+		case ERVDMaterialCategory::Wall:       return TEXT("围墙");
+		case ERVDMaterialCategory::VertexBeam: return TEXT("光束");
+		case ERVDMaterialCategory::POI:        return TEXT("POI");
+		default:                               return TEXT("通用");
+		}
 	}
 }
 
@@ -122,6 +140,13 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					+ SWrapBox::Slot()
 					[
 						MakeToolButton(
+							LOCTEXT("BtnSpawnCircle", "+ 圆形/椭圆预览"),
+							LOCTEXT("TipSpawnCircle", "在当前编辑器视口前方生成一个带极坐标雷达扫描与能量围墙的圆形/椭圆预览 Actor"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnSpawnOrFocusShapeClicked, ERVDPrimitiveType::CircleEllipse))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(
 							LOCTEXT("BtnSpawnPOI", "+ POI点位预览"),
 							LOCTEXT("TipSpawnPOI", "在当前编辑器视口前方生成一个带 3D 标牌与脉冲波纹盘的 POI 预览 Actor"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnSpawnOrFocusPOIClicked))
@@ -143,8 +168,15 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					+ SWrapBox::Slot()
 					[
 						MakeToolButton(
-							LOCTEXT("BtnRebakeMat", "重烘焙内置材质"),
-							LOCTEXT("TipRebakeMat", "重新生成并保存插件 6 套内置材质资产（/RuntimeVectorDrawing/Materials/*）"),
+							LOCTEXT("BtnCopyJson", "复制JSON示例"),
+							LOCTEXT("TipCopyJson", "按当前调试图元类型复制标准 JsonLibrary 生成示例到剪贴板"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnCopyExampleJsonClicked))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(
+							LOCTEXT("BtnRebakeMat", "重烘焙16材质+预设表"),
+							LOCTEXT("TipRebakeMat", "重新生成并保存插件全部 16 套内置材质与关键字 DataTable（DT_RVD_MaterialPresets）"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnRebuildAllBuiltInMaterialsClicked))
 					]
 					+ SWrapBox::Slot()
@@ -158,7 +190,7 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 			]
 		]
 
-		// 2. 快捷几何与线型预设区
+		// 2. 快捷几何与样式预设区
 		+ SVerticalBox::Slot()
 		.AutoHeight()
 		.Padding(6.0f, 3.0f)
@@ -173,7 +205,7 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 				.Padding(0.0f, 0.0f, 0.0f, 4.0f)
 				[
 					SNew(STextBlock)
-					.Text(LOCTEXT("PresetHeader", "快捷几何验收预设 & 条带线型快切（未选中时自动新建预览Actor）"))
+					.Text(LOCTEXT("PresetHeader", "快捷几何验收预设 / 线型 / 围墙光幕 / 顶点光束快切（未选中时自动新建预览Actor）"))
 					.Font(FAppStyle::GetFontStyle(TEXT("DetailsView.CategoryFontStyle")))
 				]
 				+ SVerticalBox::Slot()
@@ -211,8 +243,18 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					]
 					+ SWrapBox::Slot()
 					[
-						MakeToolButton(LOCTEXT("PreWall", "3D围栏+顶盖"), LOCTEXT("TipPreWall", "应用带垂直光幕围墙与封闭顶盖的 3D 多边形柱体预设"),
+						MakeToolButton(LOCTEXT("PreWall", "3D围栏+顶盖"), LOCTEXT("TipPreWall", "应用带垂直光幕围墙、顶点光束与顶盖的 3D 多边形柱体预设"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPresetClicked, ERVDEditorShapePreset::HologramWallWithCap))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("PreCircleRadar", "圆形雷达区"), LOCTEXT("TipPreCircleRadar", "应用极坐标旋转雷达扫描面 + 光柱幕帘围墙 + 中心光束预设"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPresetClicked, ERVDEditorShapePreset::CircleRadarZone))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("PreEllipseFence", "椭圆能量围栏"), LOCTEXT("TipPreEllipseFence", "应用带旋转角的椭圆形六边护盾围墙 + 轴端点竖向光束预设"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPresetClicked, ERVDEditorShapePreset::EllipseEnergyFence))
 					]
 				]
 				+ SVerticalBox::Slot()
@@ -253,6 +295,12 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnToggleThroughWallClicked),
 							TAttribute<bool>::CreateSP(this, &SRVDPreviewStudioPanel::HasActiveShapeActor))
 					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("BtnToggleBeams", "切换顶点光束"), LOCTEXT("TipToggleBeams", "一键开关当前图元全部拐点/顶点的竖向全息光束与底部脉冲环"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnToggleVertexBeamsClicked),
+							TAttribute<bool>::CreateSP(this, &SRVDPreviewStudioPanel::HasActiveShapeActor))
+					]
 				]
 				+ SVerticalBox::Slot()
 				.AutoHeight()
@@ -263,28 +311,83 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 
 					+ SWrapBox::Slot()
 					[
-						MakeToolButton(LOCTEXT("WallHolo", "墙体:全息扫描"), LOCTEXT("TipWallHolo", "切换多边形围墙为内置全息渐变扫描幕 (M_RVD_PolygonWall)"),
+						MakeToolButton(LOCTEXT("WallHolo", "墙体:全息扫描"), LOCTEXT("TipWallHolo", "切换围墙为内置全息渐变扫描幕 (M_RVD_PolygonWall)"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked, ERVDPolygonWallStyle::HologramScan))
 					]
 					+ SWrapBox::Slot()
 					[
-						MakeToolButton(LOCTEXT("WallHex", "墙体:六边护盾"), LOCTEXT("TipWallHex", "切换多边形围墙为内置蜂窝六边形能量护盾墙 (M_RVD_PolygonWall_HexShield)"),
+						MakeToolButton(LOCTEXT("WallHex", "墙体:六边护盾"), LOCTEXT("TipWallHex", "切换围墙为内置蜂窝六边形能量护盾墙 (M_RVD_PolygonWall_HexShield)"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked, ERVDPolygonWallStyle::HexEnergyShield))
 					]
 					+ SWrapBox::Slot()
 					[
-						MakeToolButton(LOCTEXT("WallHazard", "墙体:警示斜纹"), LOCTEXT("TipWallHazard", "切换多边形围墙为内置 45° 斜向警示光幕 (M_RVD_PolygonWall_HazardStripe)"),
+						MakeToolButton(LOCTEXT("WallHazard", "墙体:警示斜纹"), LOCTEXT("TipWallHazard", "切换围墙为内置 45° 斜向警示光幕 (M_RVD_PolygonWall_HazardStripe)"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked, ERVDPolygonWallStyle::HazardStripe))
 					]
 					+ SWrapBox::Slot()
 					[
-						MakeToolButton(LOCTEXT("WallCross", "墙体:双层网格"), LOCTEXT("TipWallCross", "切换多边形围墙为内置双层视差科技网格墙 (M_RVD_PolygonWall_CrossGrid)"),
+						MakeToolButton(LOCTEXT("WallCross", "墙体:双层网格"), LOCTEXT("TipWallCross", "切换围墙为内置双层视差科技网格墙 (M_RVD_PolygonWall_CrossGrid)"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked, ERVDPolygonWallStyle::DualLayerCrossGrid))
 					]
 					+ SWrapBox::Slot()
 					[
-						MakeToolButton(LOCTEXT("WallFog", "墙体:柔雾点阵"), LOCTEXT("TipWallFog", "切换多边形围墙为内置柔雾波点矩阵边界幕 (M_RVD_PolygonWall_FogDotMatrix)"),
+						MakeToolButton(LOCTEXT("WallFog", "墙体:柔雾点阵"), LOCTEXT("TipWallFog", "切换围墙为内置柔雾波点矩阵边界幕 (M_RVD_PolygonWall_FogDotMatrix)"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked, ERVDPolygonWallStyle::FogDotMatrix))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("WallCurtain", "墙体:光柱幕帘"), LOCTEXT("TipWallCurtain", "切换围墙为内置垂直能量光柱幕帘 (M_RVD_PolygonWall_EnergyCurtain)"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked, ERVDPolygonWallStyle::EnergyCurtain))
+					]
+				]
+			]
+		]
+
+		// 2.5 材质预设 DataTable 关键字检索与一键套用区
+		+ SVerticalBox::Slot()
+		.AutoHeight()
+		.Padding(6.0f, 3.0f)
+		[
+			SNew(SBorder)
+			.BorderImage(FAppStyle::GetBrush(TEXT("ToolPanel.GroupBorder")))
+			.Padding(6.0f)
+			[
+				SNew(SVerticalBox)
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				.Padding(0.0f, 0.0f, 0.0f, 4.0f)
+				[
+					SNew(SHorizontalBox)
+					+ SHorizontalBox::Slot()
+					.AutoWidth()
+					.VAlign(VAlign_Center)
+					.Padding(0.0f, 0.0f, 8.0f, 0.0f)
+					[
+						SNew(STextBlock)
+						.Text(LOCTEXT("MatSearchLabel", "材质预设表检索 (DT_RVD_MaterialPresets):"))
+						.Font(FAppStyle::GetFontStyle(TEXT("DetailsView.CategoryFontStyle")))
+					]
+					+ SHorizontalBox::Slot()
+					.FillWidth(1.0f)
+					[
+						SNew(SEditableTextBox)
+						.HintText(LOCTEXT("MatSearchHint", "输入中英文关键字过滤（如：雷达 / 蜂窝 / 激光 / 警示 / 螺旋 / 光束 / 幕帘 / 虚线），点击下方标签一键换肤"))
+						.OnTextChanged(this, &SRVDPreviewStudioPanel::OnMaterialSearchTextChanged)
+					]
+				]
+				+ SVerticalBox::Slot()
+				.AutoHeight()
+				[
+					SNew(SBox)
+					.MaxDesiredHeight(84.0f)
+					[
+						SNew(SScrollBox)
+						+ SScrollBox::Slot()
+						[
+							SAssignNew(MaterialPresetButtonsBox, SWrapBox)
+							.UseAllottedSize(true)
+							.InnerSlotPadding(FVector2D(4.0f, 3.0f))
+						]
 					]
 				]
 			]
@@ -336,6 +439,7 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 		]
 	];
 
+	RefreshMaterialPresetButtons();
 	SyncFromEditorSelection();
 }
 
@@ -374,7 +478,6 @@ FVector SRVDPreviewStudioPanel::ComputeSafeSpawnLocationInFrontOfCamera() const
 			return Hit.ImpactPoint + FVector(0.0, 0.0, 5.0);
 		}
 
-		// 若未命中几何体，优先与 Z=0 平面求交并限制在前方合理距离内
 		if (FMath::Abs(CamFwd.Z) > 0.05)
 		{
 			const double T = (0.0 - CamLoc.Z) / CamFwd.Z;
@@ -488,6 +591,11 @@ FReply SRVDPreviewStudioPanel::OnSpawnOrFocusShapeClicked(const ERVDPrimitiveTyp
 		NewActor->ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap);
 		NewActor->SetActorLabel(TEXT("RVD_Preview_PolygonWall"));
 	}
+	else if (ShapeType == ERVDPrimitiveType::CircleEllipse)
+	{
+		NewActor->ApplyEditorPreset(ERVDEditorShapePreset::CircleRadarZone);
+		NewActor->SetActorLabel(TEXT("RVD_Preview_CircleRadar"));
+	}
 	else if (ShapeType == ERVDPrimitiveType::Pipe)
 	{
 		NewActor->ApplyEditorPreset(ERVDEditorShapePreset::SCurveSmooth);
@@ -503,7 +611,7 @@ FReply SRVDPreviewStudioPanel::OnSpawnOrFocusShapeClicked(const ERVDPrimitiveTyp
 	}
 
 	SelectAndInspectActor(NewActor, true);
-	SetStatusFeedback(FString::Printf(TEXT("已生成预览 Actor [%s]，可直接拖点或在下方 Details 面板实时调参。"), *NewActor->GetActorLabel()));
+	SetStatusFeedback(FString::Printf(TEXT("已生成预览 Actor [%s]，下方 Details 面板已按当前类型隐藏无关参数。"), *NewActor->GetActorLabel()));
 	return FReply::Handled();
 }
 
@@ -546,8 +654,11 @@ FReply SRVDPreviewStudioPanel::OnApplyPresetClicked(const ERVDEditorShapePreset 
 	ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor();
 	if (!IsValid(ShapeActor))
 	{
-		// 若当前未选中任何矢量图形 Actor，自动先创建一个再套预设
-		OnSpawnOrFocusShapeClicked(ERVDPrimitiveType::Ribbon);
+		const ERVDPrimitiveType DefaultType =
+			(Preset == ERVDEditorShapePreset::CircleRadarZone || Preset == ERVDEditorShapePreset::EllipseEnergyFence)
+			? ERVDPrimitiveType::CircleEllipse
+			: ERVDPrimitiveType::Ribbon;
+		OnSpawnOrFocusShapeClicked(DefaultType);
 		ShapeActor = GetActiveShapeActor();
 	}
 	if (!IsValid(ShapeActor))
@@ -604,37 +715,43 @@ FReply SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked(const ERVDPolygonW
 		return FReply::Handled();
 	}
 
-	const FScopedTransaction Transaction(LOCTEXT("TxnApplyRVDWallStyle", "切换 RVD 多边形围墙示例材质"));
+	const FScopedTransaction Transaction(LOCTEXT("TxnApplyRVDWallStyle", "切换 RVD 围墙示例材质"));
 	ShapeActor->Modify();
-	if (ShapeActor->ShapeType != ERVDPrimitiveType::Polygon)
+
+	FLinearColor WallCol(0.18f, 0.72f, 1.0f, 0.80f);
+	switch (WallStyle)
 	{
-		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap);
+	case ERVDPolygonWallStyle::HazardStripe:       WallCol = FLinearColor(0.96f, 0.56f, 0.12f, 0.85f); break;
+	case ERVDPolygonWallStyle::HexEnergyShield:    WallCol = FLinearColor(0.14f, 0.78f, 1.0f, 0.84f); break;
+	case ERVDPolygonWallStyle::DualLayerCrossGrid: WallCol = FLinearColor(0.12f, 0.88f, 0.68f, 0.82f); break;
+	case ERVDPolygonWallStyle::FogDotMatrix:       WallCol = FLinearColor(0.45f, 0.78f, 1.0f, 0.80f); break;
+	case ERVDPolygonWallStyle::EnergyCurtain:      WallCol = FLinearColor(0.14f, 0.86f, 0.96f, 0.85f); break;
+	default: break;
 	}
-	if (ShapeActor->PolygonStyle.WallHeightCm < 20.0f)
+
+	if (ShapeActor->ShapeType == ERVDPrimitiveType::CircleEllipse)
 	{
-		ShapeActor->PolygonStyle.WallHeightCm = 260.0f;
-	}
-	ShapeActor->PolygonStyle.WallMaterial.Reset();
-	ShapeActor->PolygonStyle.WallStyle = WallStyle;
-	if (WallStyle == ERVDPolygonWallStyle::HazardStripe)
-	{
-		ShapeActor->PolygonStyle.WallColor = FLinearColor(0.96f, 0.56f, 0.12f, 0.85f);
-	}
-	else if (WallStyle == ERVDPolygonWallStyle::HexEnergyShield)
-	{
-		ShapeActor->PolygonStyle.WallColor = FLinearColor(0.14f, 0.78f, 1.0f, 0.84f);
-	}
-	else if (WallStyle == ERVDPolygonWallStyle::DualLayerCrossGrid)
-	{
-		ShapeActor->PolygonStyle.WallColor = FLinearColor(0.12f, 0.88f, 0.68f, 0.82f);
-	}
-	else if (WallStyle == ERVDPolygonWallStyle::FogDotMatrix)
-	{
-		ShapeActor->PolygonStyle.WallColor = FLinearColor(0.45f, 0.78f, 1.0f, 0.80f);
+		if (ShapeActor->CircleStyle.WallHeightCm < 20.0f)
+		{
+			ShapeActor->CircleStyle.WallHeightCm = 240.0f;
+		}
+		ShapeActor->CircleStyle.WallMaterial.Reset();
+		ShapeActor->CircleStyle.WallStyle = WallStyle;
+		ShapeActor->CircleStyle.WallColor = WallCol;
 	}
 	else
 	{
-		ShapeActor->PolygonStyle.WallColor = FLinearColor(0.18f, 0.72f, 1.0f, 0.80f);
+		if (ShapeActor->ShapeType != ERVDPrimitiveType::Polygon)
+		{
+			ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap);
+		}
+		if (ShapeActor->PolygonStyle.WallHeightCm < 20.0f)
+		{
+			ShapeActor->PolygonStyle.WallHeightCm = 260.0f;
+		}
+		ShapeActor->PolygonStyle.WallMaterial.Reset();
+		ShapeActor->PolygonStyle.WallStyle = WallStyle;
+		ShapeActor->PolygonStyle.WallColor = WallCol;
 	}
 
 	ShapeActor->RebuildShape();
@@ -642,7 +759,7 @@ FReply SRVDPreviewStudioPanel::OnApplyPolygonWallStyleClicked(const ERVDPolygonW
 	{
 		DetailsView->ForceRefresh();
 	}
-	SetStatusFeedback(FString::Printf(TEXT("已切换多边形围墙示例材质并刷新预览：%s"), *ShapeActor->LastBuildStatus));
+	SetStatusFeedback(FString::Printf(TEXT("已切换围墙示例材质并刷新预览：%s"), *ShapeActor->LastBuildStatus));
 	return FReply::Handled();
 }
 
@@ -664,6 +781,46 @@ FReply SRVDPreviewStudioPanel::OnToggleThroughWallClicked()
 		DetailsView->ForceRefresh();
 	}
 	SetStatusFeedback(ShapeActor->RibbonStyle.bThroughWall ? TEXT("已启用 ThroughWall 透视穿墙材质。") : TEXT("已切回标准遮挡深度条带材质。"));
+	return FReply::Handled();
+}
+
+FReply SRVDPreviewStudioPanel::OnToggleVertexBeamsClicked()
+{
+	ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor();
+	if (!IsValid(ShapeActor))
+	{
+		return FReply::Handled();
+	}
+
+	const FScopedTransaction Transaction(LOCTEXT("TxnToggleRVDBeams", "切换 RVD 顶点竖向光束"));
+	ShapeActor->Modify();
+	ShapeActor->VertexBeamStyle.bEnableVertexBeams = !ShapeActor->VertexBeamStyle.bEnableVertexBeams;
+	ShapeActor->RebuildShape();
+	if (DetailsView.IsValid())
+	{
+		DetailsView->ForceRefresh();
+	}
+	SetStatusFeedback(ShapeActor->VertexBeamStyle.bEnableVertexBeams
+		? TEXT("已开启顶点/拐点竖向全息光束（含底部脉冲环）。")
+		: TEXT("已关闭顶点竖向光束。"));
+	return FReply::Handled();
+}
+
+FReply SRVDPreviewStudioPanel::OnCopyExampleJsonClicked()
+{
+	ERVDPrimitiveType TargetType = ERVDPrimitiveType::Ribbon;
+	if (const ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor())
+	{
+		TargetType = ShapeActor->ShapeType;
+	}
+	else if (GetActivePOIActor() != nullptr)
+	{
+		TargetType = ERVDPrimitiveType::POI;
+	}
+
+	const FString ExampleJson = URVDJsonBlueprintLibrary::GetExampleJsonString(TargetType);
+	FPlatformApplicationMisc::ClipboardCopy(*ExampleJson);
+	SetStatusFeedback(FString::Printf(TEXT("已复制当前图元类型的标准 JSON 生成示例（%d 字符）到剪贴板，可直接传入 SpawnFromJsonLibraryObject / SpawnFromJsonString。"), ExampleJson.Len()));
 	return FReply::Handled();
 }
 
@@ -697,7 +854,7 @@ FReply SRVDPreviewStudioPanel::OnEnableViewportRealtimeClicked()
 			++UpdatedCount;
 		}
 	}
-	SetStatusFeedback(FString::Printf(TEXT("已为 %d 个编辑器视口开启 Realtime 实时刷新，流光/扫描/脉冲材质动效现已生效。"), UpdatedCount));
+	SetStatusFeedback(FString::Printf(TEXT("已为 %d 个编辑器视口开启 Realtime 实时刷新，流光/雷达/光束/脉冲材质动效现已生效。"), UpdatedCount));
 	return FReply::Handled();
 }
 
@@ -706,7 +863,8 @@ FReply SRVDPreviewStudioPanel::OnRebuildAllBuiltInMaterialsClicked()
 	int32 SavedCount = 0;
 	const bool bOk = URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(&SavedCount);
 
-	// 顺便刷新当前预览 Actor 以立刻看到重烘焙后的最新材质
+	RefreshMaterialPresetButtons();
+
 	if (ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor())
 	{
 		if (IsValid(ShapeActor->VectorMeshComp))
@@ -721,8 +879,8 @@ FReply SRVDPreviewStudioPanel::OnRebuildAllBuiltInMaterialsClicked()
 	}
 
 	SetStatusFeedback(bOk
-		? FString::Printf(TEXT("已重新烘焙并保存全部 %d 套内置材质，并刷新当前预览。"), SavedCount)
-		: FString::Printf(TEXT("内置材质重建存在异常（成功 %d/10），请查看 Output Log。"), SavedCount));
+		? FString::Printf(TEXT("已重新烘焙并保存全部 %d 套内置材质 + 关键字预设表 DT_RVD_MaterialPresets，并刷新预览。"), SavedCount)
+		: FString::Printf(TEXT("内置材质或预设表重建存在异常（已保存 %d/16 套材质），请查看 Output Log。"), SavedCount));
 	return FReply::Handled();
 }
 
@@ -769,6 +927,110 @@ FReply SRVDPreviewStudioPanel::OnClearEditorPreviewActorsClicked()
 		DetailsView->SetObject(InspectedActor.Get());
 	}
 	SetStatusFeedback(FString::Printf(TEXT("已清理 %d 个临时预览 Actor（可按 Ctrl+Z 撤销）。"), RemovedCount));
+	return FReply::Handled();
+}
+
+void SRVDPreviewStudioPanel::OnMaterialSearchTextChanged(const FText& NewText)
+{
+	CurrentMaterialSearchQuery = NewText.ToString();
+	RefreshMaterialPresetButtons();
+}
+
+void SRVDPreviewStudioPanel::RefreshMaterialPresetButtons()
+{
+	if (!MaterialPresetButtonsBox.IsValid())
+	{
+		return;
+	}
+
+	MaterialPresetButtonsBox->ClearChildren();
+
+	TArray<FRVDMaterialPresetRow> Matches;
+	URVDMaterialPresetLibrary::SearchMaterialPresetsByKeyword(
+		CurrentMaterialSearchQuery,
+		false,
+		ERVDMaterialCategory::Ribbon,
+		Matches);
+
+	if (Matches.IsEmpty())
+	{
+		MaterialPresetButtonsBox->AddSlot()
+		[
+			SNew(STextBlock)
+			.Text(LOCTEXT("NoMatPresetMatch", "未匹配到材质预设（如尚未烘焙请先点击上方“重烘焙16材质+预设表”）。"))
+			.ColorAndOpacity(FSlateColor(FLinearColor(0.85f, 0.70f, 0.45f, 1.0f)))
+		];
+		return;
+	}
+
+	for (const FRVDMaterialPresetRow& Row : Matches)
+	{
+		const FString LabelStr = FString::Printf(
+			TEXT("[%s] %s"),
+			*RVDStudioInternal::GetCategoryShortLabel(Row.Category),
+			*Row.DisplayName.ToString());
+		const FString TipStr = FString::Printf(
+			TEXT("PresetKey: %s\n关键词: %s\n说明: %s"),
+			*Row.PresetKey.ToString(),
+			*Row.Keywords,
+			*Row.Description);
+
+		MaterialPresetButtonsBox->AddSlot()
+		[
+			SNew(SButton)
+			.Text(FText::FromString(LabelStr))
+			.ToolTipText(FText::FromString(TipStr))
+			.ContentPadding(FMargin(6.0f, 2.5f))
+			.OnClicked(FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyMaterialPresetKeyClicked, Row.PresetKey))
+		];
+	}
+}
+
+FReply SRVDPreviewStudioPanel::OnApplyMaterialPresetKeyClicked(const FName PresetKey)
+{
+	FRVDMaterialPresetRow Row;
+	if (!URVDMaterialPresetLibrary::FindMaterialPresetByKey(PresetKey, Row))
+	{
+		SetStatusFeedback(FString::Printf(TEXT("未在 DT_RVD_MaterialPresets 找到预设 [%s]。"), *PresetKey.ToString()));
+		return FReply::Handled();
+	}
+
+	ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor();
+	if (!IsValid(ShapeActor))
+	{
+		ERVDPrimitiveType SpawnType = ERVDPrimitiveType::Ribbon;
+		if (Row.Category == ERVDMaterialCategory::Pipe)
+		{
+			SpawnType = ERVDPrimitiveType::Pipe;
+		}
+		else if (Row.Category == ERVDMaterialCategory::Wall)
+		{
+			SpawnType = ERVDPrimitiveType::Polygon;
+		}
+		else if (Row.Category == ERVDMaterialCategory::ZoneFill)
+		{
+			SpawnType = PresetKey.ToString().Contains(TEXT("Radar")) ? ERVDPrimitiveType::CircleEllipse : ERVDPrimitiveType::Polygon;
+		}
+		OnSpawnOrFocusShapeClicked(SpawnType);
+		ShapeActor = GetActiveShapeActor();
+	}
+
+	if (!IsValid(ShapeActor))
+	{
+		return FReply::Handled();
+	}
+
+	const FScopedTransaction Transaction(LOCTEXT("TxnApplyRVDMaterialPreset", "套用 RVD 材质预设"));
+	ShapeActor->Modify();
+	ShapeActor->MaterialPresetKeyword = PresetKey.ToString();
+	const bool bApplied = URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(ShapeActor, Row, true);
+	if (DetailsView.IsValid())
+	{
+		DetailsView->ForceRefresh();
+	}
+	SetStatusFeedback(bApplied
+		? FString::Printf(TEXT("已一键套用材质预设 [%s]（%s）。"), *Row.DisplayName.ToString(), *PresetKey.ToString())
+		: FString::Printf(TEXT("材质预设 [%s] 属于 POI 类别，请先选中 ARVDPOIActor 或改用矢量材质预设。"), *PresetKey.ToString()));
 	return FReply::Handled();
 }
 
@@ -823,7 +1085,7 @@ FText SRVDPreviewStudioPanel::GetDiagnosticsSummaryText() const
 FText SRVDPreviewStudioPanel::GetFeedbackBannerText() const
 {
 	return LastStatusFeedback.IsEmpty()
-		? LOCTEXT("DefaultHint", "提示：在编辑器视口勾选实时刷新（Ctrl+R 或点上方“开启视口实时动效”）即可无 PIE 预览动态流光与扫描光带。")
+		? LOCTEXT("DefaultHint", "提示：在编辑器视口勾选实时刷新（Ctrl+R 或点上方“开启视口实时动效”）即可无 PIE 预览流光、雷达与顶点光束动效。")
 		: FText::FromString(LastStatusFeedback);
 }
 
@@ -842,7 +1104,6 @@ void SRVDPreviewStudioPanel::HandleObjectPropertyChanged(UObject* ObjectBeingMod
 	{
 		if (ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor())
 		{
-			// 确保即使通过内嵌 Details 改了嵌套子对象属性，诊断数字也立即同步
 			ShapeActor->RebuildShape();
 		}
 	}

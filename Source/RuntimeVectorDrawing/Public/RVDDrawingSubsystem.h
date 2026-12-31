@@ -124,6 +124,18 @@ public:
 	UFUNCTION(BlueprintPure, Category = "RVD|Style", meta = (DisplayName = "获取当前多边形绘制样式"))
 	const FRVDPolygonStyle& GetActivePolygonStyle() const { return ActivePolygonStyle; }
 
+	UFUNCTION(BlueprintCallable, Category = "RVD|Style", meta = (DisplayName = "设置当前圆形/椭圆绘制样式"))
+	void SetActiveCircleStyle(const FRVDCircleStyle& InStyle);
+
+	UFUNCTION(BlueprintPure, Category = "RVD|Style", meta = (DisplayName = "获取当前圆形/椭圆绘制样式"))
+	const FRVDCircleStyle& GetActiveCircleStyle() const { return ActiveCircleStyle; }
+
+	UFUNCTION(BlueprintCallable, Category = "RVD|Style", meta = (DisplayName = "设置当前顶点光束样式"))
+	void SetActiveVertexBeamStyle(const FRVDVertexBeamStyle& InStyle);
+
+	UFUNCTION(BlueprintPure, Category = "RVD|Style", meta = (DisplayName = "获取当前顶点光束样式"))
+	const FRVDVertexBeamStyle& GetActiveVertexBeamStyle() const { return ActiveVertexBeamStyle; }
+
 	UFUNCTION(BlueprintCallable, Category = "RVD|Style", meta = (DisplayName = "设置当前POI绘制样式"))
 	void SetActivePOIStyle(const FRVDPOIStyle& InStyle);
 
@@ -143,6 +155,20 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "RVD|Spawn", meta = (DisplayName = "生成无自交多边形面"))
 	FGuid SpawnPolygon(const TArray<FVector>& WorldBoundaryPoints, const FRVDPolygonStyle& Style);
+
+	UFUNCTION(BlueprintCallable, Category = "RVD|Spawn", meta = (DisplayName = "生成圆形/椭圆形区域"))
+	FGuid SpawnCircleEllipse(const FVector& WorldCenter, const FRVDCircleStyle& Style);
+
+	/** 按 ID 查找已生成图元对应的场景 Actor（供 JSON 更新或高级控制） */
+	UFUNCTION(BlueprintPure, Category = "RVD|Registry", meta = (DisplayName = "按ID查找已生成图元Actor"))
+	AActor* FindDrawnItemActor(FGuid ItemId) const;
+
+	/** 按 ID 获取已生成图元记录快照 */
+	UFUNCTION(BlueprintPure, Category = "RVD|Registry", meta = (DisplayName = "按ID查询图元元数据"))
+	bool GetDrawnItemRecord(FGuid ItemId, FRVDDrawnItemRecord& OutRecord) const;
+
+	/** 刷新已注册图元的快照元数据（在外部直接修改 Actor 后同步） */
+	bool RefreshDrawnItemRecordFromActor(FGuid ItemId);
 
 	UFUNCTION(BlueprintCallable, Category = "RVD|Registry", meta = (DisplayName = "按ID移除图元"))
 	bool RemoveDrawnItem(FGuid ItemId);
@@ -198,6 +224,8 @@ private:
 	FRVDRibbonStyle ActiveRibbonStyle;
 	FRVDPipeStyle ActivePipeStyle;
 	FRVDPolygonStyle ActivePolygonStyle;
+	FRVDCircleStyle ActiveCircleStyle;
+	FRVDVertexBeamStyle ActiveVertexBeamStyle;
 	FRVDPOIStyle ActivePOIStyle;
 
 	/** 当前绘制会话中已确认落下的世界坐标点 */

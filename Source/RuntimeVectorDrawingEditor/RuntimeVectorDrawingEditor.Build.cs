@@ -22,6 +22,7 @@ public class RuntimeVectorDrawingEditor : ModuleRules
 			new string[]
 			{
 				"UnrealEd",
+				"ApplicationCore",
 				"AssetRegistry",
 				"RenderCore",
 				"Slate",

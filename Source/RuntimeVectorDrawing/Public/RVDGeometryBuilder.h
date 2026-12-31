@@ -71,4 +71,28 @@ public:
 		FRVDMeshData* OutOptionalOutlineMeshData = nullptr,
 		FRVDMeshData* OutOptionalWallMeshData = nullptr,
 		FRVDMeshData* OutOptionalTopCapMeshData = nullptr);
+
+	/**
+	 * 4) 构建圆形 / 椭圆形区域网格（支持正圆、椭圆、空心圆环、全息围墙、顶部封盖、极坐标中心雷达 UV 与闭合边框）：
+	 * - CenterPoint 为圆/椭圆中心坐标；
+	 * - OutFillMeshData 始终写入精确净面积（cm²）与外周长（cm）。
+	 */
+	static bool BuildCircleEllipseMesh(
+		const FVector& CenterPoint,
+		const FRVDCircleStyle& Style,
+		FRVDMeshData& OutFillMeshData,
+		FRVDMeshData* OutOptionalOutlineMeshData = nullptr,
+		FRVDMeshData* OutOptionalWallMeshData = nullptr,
+		FRVDMeshData* OutOptionalTopCapMeshData = nullptr);
+
+	/**
+	 * 5) 批量构建全部顶点/拐点处的竖向全息光束（单 Mesh 批处理零额外组件开销）：
+	 * - OutPillarsMeshData：所有顶点竖向光束柱体（外法线朝外、UV.y=0..1 自底向顶）；
+	 * - OutOptionalBaseRingsMeshData：可选每个顶点底部的贴地脉冲光环圆盘面片。
+	 */
+	static bool BuildVertexBeamsMesh(
+		TConstArrayView<FVector> AnchorPoints,
+		const FRVDVertexBeamStyle& Style,
+		FRVDMeshData& OutPillarsMeshData,
+		FRVDMeshData* OutOptionalBaseRingsMeshData = nullptr);
 };

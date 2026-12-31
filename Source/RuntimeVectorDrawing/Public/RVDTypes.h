@@ -3,9 +3,11 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Engine/DataTable.h"
 #include "ProceduralMeshComponent.h"
 #include "RVDTypes.generated.h"
 
+class UDataTable;
 class UMaterialInterface;
 class UTexture2D;
 class UUserWidget;
@@ -15,25 +17,28 @@ UENUM(BlueprintType)
 enum class ERVDDrawToolMode : uint8
 {
 	/** 空闲/指针模式（不拦截鼠标） */
-	None     UMETA(DisplayName = "无(指针模式)"),
+	None          UMETA(DisplayName = "无(指针模式)"),
 	/** 点位 POI 图标标注模式（左键即落点生成） */
-	POI      UMETA(DisplayName = "POI点位图标"),
+	POI           UMETA(DisplayName = "POI点位图标"),
 	/** 无折叠宽条带线绘制模式（左键连续加点，右键/Enter完成） */
-	Ribbon   UMETA(DisplayName = "无折叠条带线"),
+	Ribbon        UMETA(DisplayName = "无折叠条带线"),
 	/** 3D 管道线绘制模式（左键连续加点，右键/Enter完成） */
-	Pipe     UMETA(DisplayName = "3D管道线"),
+	Pipe          UMETA(DisplayName = "3D管道线"),
 	/** 多边形面绘制模式（左键连续加点，右键/Enter闭合完成） */
-	Polygon  UMETA(DisplayName = "多边形面")
+	Polygon       UMETA(DisplayName = "多边形面"),
+	/** 圆形/椭圆区域绘制模式（第1点定中心，第2点定主半径完成正圆；椭圆模式第3点定副半径） */
+	CircleEllipse UMETA(DisplayName = "圆形/椭圆区域")
 };
 
 /** 矢量网格图元形态（用于容器 Actor 与注册表记录） */
 UENUM(BlueprintType)
 enum class ERVDPrimitiveType : uint8
 {
-	POI     UMETA(DisplayName = "POI点位"),
-	Ribbon  UMETA(DisplayName = "条带线"),
-	Pipe    UMETA(DisplayName = "管道线"),
-	Polygon UMETA(DisplayName = "多边形面")
+	POI           UMETA(DisplayName = "POI点位"),
+	Ribbon        UMETA(DisplayName = "条带线"),
+	Pipe          UMETA(DisplayName = "管道线"),
+	Polygon       UMETA(DisplayName = "多边形面"),
+	CircleEllipse UMETA(DisplayName = "圆形/椭圆区域")
 };
 
 /** 编辑器快捷几何与样式测试预设（用于 ARVDVectorShapeActor 及调试面板一键验收） */
@@ -51,7 +56,37 @@ enum class ERVDEditorShapePreset : uint8
 	/** 自交 8 字多边形（Clipper2 自交净化与无重面测试） */
 	SelfIntersectingFigure8 UMETA(DisplayName = "自交8字多边形(净化测试)"),
 	/** 带全息围墙与顶部封盖的 3D 电子围栏 */
-	HologramWallWithCap     UMETA(DisplayName = "3D电子围栏(围墙+顶盖)")
+	HologramWallWithCap     UMETA(DisplayName = "3D电子围栏(围墙+顶盖+顶点光束)"),
+	/** 圆形雷达扫描警戒区（带六边形围墙与顶盖） */
+	CircleRadarZone         UMETA(DisplayName = "圆形雷达警戒区(带围墙+光束)"),
+	/** 椭圆形环形能量围栏（带垂直光柱幕墙） */
+	EllipseEnergyFence      UMETA(DisplayName = "椭圆形能量围栏(带围墙+顶点光束)")
+};
+
+/** 顶点竖向光束布置规则（参考 PathTracer 拐点/端点头顶光束标记） */
+UENUM(BlueprintType)
+enum class ERVDVertexBeamPlacement : uint8
+{
+	/** 所有控制点/多边形角点（圆形/椭圆时为圆心 + 4 方位角点） */
+	AllVertices   UMETA(DisplayName = "全部顶点/拐点"),
+	/** 仅路径起止端点（闭合图形时为首点与中心） */
+	EndpointsOnly UMETA(DisplayName = "仅起止端点"),
+	/** 仅内部拐角点（圆形/椭圆时为四方位锚点） */
+	CornersOnly   UMETA(DisplayName = "仅拐角点"),
+	/** 仅中心/质心单根信标光束 */
+	CenterOnly    UMETA(DisplayName = "仅中心单光束")
+};
+
+/** 材质预设 DataTable 适用图元分类 */
+UENUM(BlueprintType)
+enum class ERVDMaterialCategory : uint8
+{
+	Ribbon     UMETA(DisplayName = "条带线"),
+	Pipe       UMETA(DisplayName = "3D管道"),
+	ZoneFill   UMETA(DisplayName = "区域填充/顶盖"),
+	Wall       UMETA(DisplayName = "3D围墙/光幕"),
+	VertexBeam UMETA(DisplayName = "顶点竖向光束"),
+	POI        UMETA(DisplayName = "POI地面波纹")
 };
 
 /** 条带拐角外侧连接样式（对应 UE::Geometry::EPolygonOffsetJoinType） */
@@ -94,7 +129,7 @@ enum class ERVDRibbonPatternMode : uint8
 	Solid       = 3 UMETA(DisplayName = "纯实线带(Solid)")
 };
 
-/** 多边形 3D 围墙内置示例材质风格（零外部依赖纯程序化 HLSL，参考 MapBorderCollection 经典边界风格） */
+/** 多边形/圆形 3D 围墙内置示例材质风格（零外部依赖纯程序化 HLSL，参考 MapBorderCollection 经典边界风格） */
 UENUM(BlueprintType)
 enum class ERVDPolygonWallStyle : uint8
 {
@@ -107,7 +142,19 @@ enum class ERVDPolygonWallStyle : uint8
 	/** 双层视差科技网格墙（正交微网格 + 反向交错扫描光束与十字节点） */
 	DualLayerCrossGrid  = 3 UMETA(DisplayName = "双层视差科技网格"),
 	/** 柔雾波点矩阵边界幕（丝滑大气渐变光雾 + 规整科技点阵微光） */
-	FogDotMatrix        = 4 UMETA(DisplayName = "柔雾波点边界幕")
+	FogDotMatrix        = 4 UMETA(DisplayName = "柔雾波点边界幕"),
+	/** 垂直能量光柱幕帘（参考 MapBorder M_Border_Anim_C，高密度纵向流光幕帘 + 接地辉光） */
+	EnergyCurtain       = 5 UMETA(DisplayName = "垂直能量光柱幕帘")
+};
+
+/** 区域地面填充内置示例材质风格（适用于多边形面与圆形/椭圆区域） */
+UENUM(BlueprintType)
+enum class ERVDZoneFillStyle : uint8
+{
+	/** 科技抗锯齿细网格半透面（默认，M_RVD_PolygonZone） */
+	TechGrid   = 0 UMETA(DisplayName = "科技细网格面(默认)"),
+	/** 极坐标同心距圈 + 旋转雷达扫描扇面（M_RVD_PolygonZone_RadarSweep，圆形/椭圆绝配） */
+	RadarSweep = 1 UMETA(DisplayName = "极坐标雷达扫描面")
 };
 
 /** 矢量网格 UV 映射模式 */
@@ -139,11 +186,11 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	ERVDRibbonEndType EndType = ERVDRibbonEndType::Butt;
 
 	/** Miter 模式下的斜接倍率上限（Clipper2 下限为 2.0） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "斜接倍率上限(MiterLimit)", ClampMin = "2.0", ClampMax = "12.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "斜接倍率上限(MiterLimit)", ClampMin = "2.0", ClampMax = "12.0", EditCondition = "JoinType == ERVDRibbonJoinType::Miter", EditConditionHides))
 	float MiterLimit = 2.5f;
 
 	/** Round 圆角模式每弧度的最大圆弧细分顶点数（防止顶点数暴增） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "圆角每弧度最大顶点数", ClampMin = "2.0", ClampMax = "32.0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "圆角每弧度最大顶点数", ClampMin = "2.0", ClampMax = "32.0", EditCondition = "JoinType == ERVDRibbonJoinType::Round || EndType == ERVDRibbonEndType::Round", EditConditionHides))
 	float MaxStepsPerRadian = 8.0f;
 
 	/** 中心折线拐角倒圆角半径（cm；>0 时在偏移前先对中心折线做圆弧平滑，实现内外同心平滑圆角；0=保持原尖角折线） */
@@ -151,7 +198,7 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	float CornerFilletRadiusCm = 0.0f;
 
 	/** 中心折线圆角弧段细分数量 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "中心圆角分段数", ClampMin = "2", ClampMax = "16"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "中心圆角分段数", ClampMin = "2", ClampMax = "16", EditCondition = "CornerFilletRadiusCm > 0", EditConditionHides))
 	int32 CornerArcSegments = 6;
 
 	/** 条带表面图案样式（流光箭头 / 矩形虚线 / 圆点线 / 纯实线） */
@@ -159,7 +206,7 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	ERVDRibbonPatternMode PatternMode = ERVDRibbonPatternMode::FlowChevron;
 
 	/** 虚线/圆点占空比 [0.15..0.88]（仅 Dashed / Dotted 模式下生效） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "虚线占空比", ClampMin = "0.15", ClampMax = "0.88"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "虚线占空比", ClampMin = "0.15", ClampMax = "0.88", EditCondition = "PatternMode == ERVDRibbonPatternMode::Dashed || PatternMode == ERVDRibbonPatternMode::Dotted", EditConditionHides))
 	float DashRatio = 0.52f;
 
 	/** 从 USplineComponent 采样时的沿线步长（cm） */
@@ -179,13 +226,13 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	float HeightOffsetCm = 8.0f;
 
 	/** 是否在开放路径末端通过 2D 布尔并集融合一体化无穿模方向箭头 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Arrow", meta = (DisplayName = "启用末端一体化方向箭头"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Arrow", meta = (DisplayName = "启用末端一体化方向箭头", EditCondition = "EndType != ERVDRibbonEndType::ClosedLoop", EditConditionHides))
 	bool bEnableEndArrowHead = true;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Arrow", meta = (DisplayName = "箭头长度倍率", ClampMin = "0.6", ClampMax = "4.0", EditCondition = "bEnableEndArrowHead"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Arrow", meta = (DisplayName = "箭头长度倍率", ClampMin = "0.6", ClampMax = "4.0", EditCondition = "EndType != ERVDRibbonEndType::ClosedLoop && bEnableEndArrowHead", EditConditionHides))
 	float ArrowLengthRatio = 1.45f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Arrow", meta = (DisplayName = "箭头宽度倍率", ClampMin = "1.2", ClampMax = "4.0", EditCondition = "bEnableEndArrowHead"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon|Arrow", meta = (DisplayName = "箭头宽度倍率", ClampMin = "1.2", ClampMax = "4.0", EditCondition = "EndType != ERVDRibbonEndType::ClosedLoop && bEnableEndArrowHead", EditConditionHides))
 	float ArrowWidthRatio = 2.15f;
 
 	/** 是否额外生成朝下底面（仰视透视空中弧线时可开启） */
@@ -195,7 +242,7 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "UV映射模式"))
 	ERVDUVMode UVMode = ERVDUVMode::AlongPathTiled;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "UV平铺周期长度(cm)", ClampMin = "10.0", Units = "cm"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "UV平铺周期长度(cm)", ClampMin = "10.0", Units = "cm", EditCondition = "UVMode != ERVDUVMode::NormalizedAlongPath", EditConditionHides))
 	float UVTileLengthCm = 400.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "起点颜色"))
@@ -248,7 +295,7 @@ struct RUNTIMEVECTORDRAWING_API FRVDPipeStyle
 	int32 CornerArcSegments = 6;
 
 	/** 是否对管道两端生成封闭圆帽 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Pipe", meta = (DisplayName = "封闭两端管口"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Pipe", meta = (DisplayName = "封闭两端管口", EditCondition = "!bClosedLoop", EditConditionHides))
 	bool bCapEnds = true;
 
 	/** 是否闭合首尾成环形管道 */
@@ -270,7 +317,7 @@ struct RUNTIMEVECTORDRAWING_API FRVDPipeStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "UV映射模式"))
 	ERVDUVMode UVMode = ERVDUVMode::AlongPathTiled;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "UV平铺周期长度(cm)", ClampMin = "10.0", Units = "cm"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "UV平铺周期长度(cm)", ClampMin = "10.0", Units = "cm", EditCondition = "UVMode != ERVDUVMode::NormalizedAlongPath", EditConditionHides))
 	float UVTileLengthCm = 300.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "起点颜色"))
@@ -295,54 +342,58 @@ struct RUNTIMEVECTORDRAWING_API FRVDPipeStyle
 	TSoftObjectPtr<UMaterialInterface> CustomMaterial;
 };
 
-/** 多边形面构建样式（Clipper2 自交净化 + CDT 三角化 + 可选无折叠闭合边框） */
+/** 多边形面构建样式（Clipper2 自交净化 + CDT 三角化 + 可选无折叠闭合边框 + 3D 围墙与顶盖） */
 USTRUCT(BlueprintType)
 struct RUNTIMEVECTORDRAWING_API FRVDPolygonStyle
 {
 	GENERATED_BODY()
 
-	/** 填充面颜色 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon", meta = (DisplayName = "填充面颜色"))
-	FLinearColor FillColor = FLinearColor(0.16f, 0.52f, 0.96f, 0.55f);
-
 	/** 是否生成地面底部填充面（设为 false + WallHeightCm > 0 可呈现纯透明电子光墙围栏） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon", meta = (DisplayName = "生成地面填充面"))
 	bool bGenerateGroundFill = true;
+
+	/** 地面填充/顶盖内置材质风格（科技细网格 / 极坐标雷达扫描） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon", meta = (DisplayName = "填充面示例材质风格", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
+	ERVDZoneFillStyle FillStyle = ERVDZoneFillStyle::TechGrid;
+
+	/** 填充面颜色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon", meta = (DisplayName = "填充面颜色", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
+	FLinearColor FillColor = FLinearColor(0.16f, 0.52f, 0.96f, 0.55f);
 
 	/** 多边形垂直围墙/全息光幕拉伸高度（cm；<=0 为纯平面多边形，>0 沿净化后的外环与孔洞垂直生成立面围墙） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙拉伸高度(cm,0为纯平面)", ClampMin = "0.0", Units = "cm"))
 	float WallHeightCm = 0.0f;
 
 	/** 当 WallHeightCm > 0 时，是否在围墙顶部生成封闭顶盖（组成完整 3D 多边形柱体） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "生成顶部封闭盖板(带盖)", EditCondition = "WallHeightCm > 0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "生成顶部封闭盖板(带盖)", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	bool bGenerateTopCap = false;
 
 	/** 围墙/光幕内置示例材质风格（当自定义 WallMaterial 留空时生效，支持编辑器与运行时一键切换） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙示例材质风格", EditCondition = "WallHeightCm > 0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙示例材质风格", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	ERVDPolygonWallStyle WallStyle = ERVDPolygonWallStyle::HologramScan;
 
 	/** 围墙/光幕主色 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙颜色", EditCondition = "WallHeightCm > 0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙颜色", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	FLinearColor WallColor = FLinearColor(0.18f, 0.72f, 1.0f, 0.80f);
 
 	/** 围墙自下而上渐变消散指数（参考 PathTracer M_PT_Gradient / MapBorder TopFade；值越小上部越实，值越大顶部越柔和透明） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙垂直渐变衰减指数", ClampMin = "0.2", ClampMax = "6.0", EditCondition = "WallHeightCm > 0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙垂直渐变衰减指数", ClampMin = "0.2", ClampMax = "6.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	float WallGradientPower = 1.65f;
 
 	/** 围墙动画/扫描光带移动速度（0=静止渐变光墙） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙动效速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "WallHeightCm > 0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙动效速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	float WallScanSpeed = 0.55f;
 
-	/** 围墙纹样平铺密度缩放（驱动六边形/斜纹/网格/点阵 ScaleUV，值越大图案越密） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙纹样密度缩放", ClampMin = "0.2", ClampMax = "8.0", EditCondition = "WallHeightCm > 0"))
+	/** 围墙纹样平铺密度缩放（驱动六边形/斜纹/网格/点阵/光柱 ScaleUV，值越大图案越密） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙纹样密度缩放", ClampMin = "0.2", ClampMax = "8.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	float WallPatternScale = 1.0f;
 
 	/** 围墙底幕半透填充度（参考 MapBorderCollection BackgroundFill，控制图案缝隙处的半透衬底） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙底幕填充度", ClampMin = "0.0", ClampMax = "1.0", EditCondition = "WallHeightCm > 0"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "围墙底幕填充度", ClampMin = "0.0", ClampMax = "1.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	float WallBackgroundFill = 0.22f;
 
 	/** 可选自定义围墙材质（留空按 WallStyle 加载内置示例材质；也可直接指定项目任意边界材质如 MapBorderCollection 实例） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义围墙材质"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义围墙材质", EditCondition = "WallHeightCm > 0", EditConditionHides))
 	TSoftObjectPtr<UMaterialInterface> WallMaterial;
 
 	/** 是否同时生成一圈无折叠高光闭合边框线 */
@@ -350,11 +401,11 @@ struct RUNTIMEVECTORDRAWING_API FRVDPolygonStyle
 	bool bDrawOutline = true;
 
 	/** 边框线宽度（cm） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Outline", meta = (DisplayName = "边框宽度(cm)", ClampMin = "2.0", Units = "cm", EditCondition = "bDrawOutline"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Outline", meta = (DisplayName = "边框宽度(cm)", ClampMin = "2.0", Units = "cm", EditCondition = "bDrawOutline", EditConditionHides))
 	float OutlineWidthCm = 24.0f;
 
 	/** 边框线颜色 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Outline", meta = (DisplayName = "边框颜色", EditCondition = "bDrawOutline"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Outline", meta = (DisplayName = "边框颜色", EditCondition = "bDrawOutline", EditConditionHides))
 	FLinearColor OutlineColor = FLinearColor(0.35f, 0.82f, 1.0f, 1.0f);
 
 	/** 整体高度抬升偏移（cm，避开与地面 Z-Fighting） */
@@ -377,15 +428,253 @@ struct RUNTIMEVECTORDRAWING_API FRVDPolygonStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "填充发光强度", ClampMin = "0.0", ClampMax = "15.0"))
 	float EmissiveStrength = 1.25f;
 
-	/** 填充面科技细网格密度缩放（驱动内置 M_RVD_PolygonZone） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "细网格密度", ClampMin = "0.5", ClampMax = "20.0"))
+	/** 填充面科技细网格密度缩放（驱动内置 M_RVD_PolygonZone / RadarSweep） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "细网格/距圈密度", ClampMin = "0.5", ClampMax = "20.0", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
 	float GridDensity = 3.0f;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义填充材质"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义填充材质", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
 	TSoftObjectPtr<UMaterialInterface> FillMaterial;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义边框材质"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义边框材质", EditCondition = "bDrawOutline", EditConditionHides))
 	TSoftObjectPtr<UMaterialInterface> OutlineMaterial;
+};
+
+/** 圆形 / 椭圆形区域构建样式（支持正圆、椭圆、空心圆环、全息围墙、顶部封盖、极坐标雷达扫描与高光边框） */
+USTRUCT(BlueprintType)
+struct RUNTIMEVECTORDRAWING_API FRVDCircleStyle
+{
+	GENERATED_BODY()
+
+	/** 是否保持正圆（勾选后自动以 RadiusXCm 作为圆半径并隐藏椭圆短轴与偏航角） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "保持正圆(关闭则为椭圆)"))
+	bool bUniformCircle = true;
+
+	/** 圆半径 / 椭圆 X 半轴（cm） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "半径 / 椭圆长半轴X(cm)", ClampMin = "10.0", Units = "cm"))
+	float RadiusXCm = 420.0f;
+
+	/** 椭圆 Y 半轴（cm；仅关闭“保持正圆”时生效） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "椭圆短半轴Y(cm)", ClampMin = "10.0", Units = "cm", EditCondition = "!bUniformCircle", EditConditionHides))
+	float RadiusYCm = 260.0f;
+
+	/** 椭圆水平偏航旋转角（度；仅关闭“保持正圆”时生效） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "椭圆旋转角(度)", ClampMin = "-180.0", ClampMax = "180.0", EditCondition = "!bUniformCircle", EditConditionHides))
+	float EllipseYawDeg = 0.0f;
+
+	/** 圆周细分边数（越大切线越圆滑，默认 48） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "圆周细分边数", ClampMin = "12", ClampMax = "128"))
+	int32 CircleSegments = 48;
+
+	/** 可选空心圆环内孔半径比例 [0..0.92]（0 = 实心圆/椭圆；>0 = 挖空圆心形成环形区域及内外双圈围墙） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "空心内环半径比(0实心)", ClampMin = "0.0", ClampMax = "0.92"))
+	float InnerHoleRadiusRatio = 0.0f;
+
+	/** 是否生成地面填充面 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "生成地面填充面"))
+	bool bGenerateGroundFill = true;
+
+	/** 圆形/椭圆填充面内置示例材质风格（默认极坐标雷达扫描，亦可切回科技细网格） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "填充面示例材质风格", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
+	ERVDZoneFillStyle FillStyle = ERVDZoneFillStyle::RadarSweep;
+
+	/** 填充面颜色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "填充面颜色", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
+	FLinearColor FillColor = FLinearColor(0.14f, 0.68f, 0.98f, 0.52f);
+
+	/** 垂直围墙拉伸高度（cm；0 = 纯平面圆形/椭圆，>0 = 生成圆柱/椭圆柱全息围墙） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Wall", meta = (DisplayName = "围墙拉伸高度(cm,0为纯平面)", ClampMin = "0.0", Units = "cm"))
+	float WallHeightCm = 220.0f;
+
+	/** 围墙顶部是否封闭带盖 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Wall", meta = (DisplayName = "生成顶部封闭盖板(带盖)", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	bool bGenerateTopCap = false;
+
+	/** 围墙内置示例材质风格 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Wall", meta = (DisplayName = "围墙示例材质风格", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	ERVDPolygonWallStyle WallStyle = ERVDPolygonWallStyle::HexEnergyShield;
+
+	/** 围墙颜色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Wall", meta = (DisplayName = "围墙颜色", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	FLinearColor WallColor = FLinearColor(0.14f, 0.78f, 1.0f, 0.84f);
+
+	/** 围墙垂直渐变衰减指数 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Wall", meta = (DisplayName = "围墙垂直渐变衰减指数", ClampMin = "0.2", ClampMax = "6.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	float WallGradientPower = 1.45f;
+
+	/** 围墙动效速度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Wall", meta = (DisplayName = "围墙动效速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	float WallScanSpeed = 0.55f;
+
+	/** 围墙纹样平铺密度缩放 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Wall", meta = (DisplayName = "围墙纹样密度缩放", ClampMin = "0.2", ClampMax = "8.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	float WallPatternScale = 1.0f;
+
+	/** 围墙底幕半透填充度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Wall", meta = (DisplayName = "围墙底幕填充度", ClampMin = "0.0", ClampMax = "1.0", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	float WallBackgroundFill = 0.20f;
+
+	/** 是否生成闭合外圈边框线 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Outline", meta = (DisplayName = "生成闭合边框线"))
+	bool bDrawOutline = true;
+
+	/** 边框宽度（cm） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Outline", meta = (DisplayName = "边框宽度(cm)", ClampMin = "2.0", Units = "cm", EditCondition = "bDrawOutline", EditConditionHides))
+	float OutlineWidthCm = 20.0f;
+
+	/** 边框颜色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle|Outline", meta = (DisplayName = "边框颜色", EditCondition = "bDrawOutline", EditConditionHides))
+	FLinearColor OutlineColor = FLinearColor(0.35f, 0.88f, 1.0f, 1.0f);
+
+	/** 高度偏移（cm） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Circle", meta = (DisplayName = "高度偏移(cm)", Units = "cm"))
+	float HeightOffsetCm = 6.0f;
+
+	/** 填充面/雷达扫描动画速度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "雷达/填充动效速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
+	float FillAnimSpeed = 0.45f;
+
+	/** UV 平铺尺寸（cm） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "UV平铺尺寸(cm)", ClampMin = "10.0", Units = "cm"))
+	float UVTileSizeCm = 400.0f;
+
+	/** 自发光强度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "填充发光强度", ClampMin = "0.0", ClampMax = "15.0"))
+	float EmissiveStrength = 1.15f;
+
+	/** 细网格/同心距圈密度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "网格/距圈密度", ClampMin = "0.5", ClampMax = "20.0", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
+	float GridDensity = 4.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义填充材质", EditCondition = "bGenerateGroundFill || (WallHeightCm > 0 && bGenerateTopCap)", EditConditionHides))
+	TSoftObjectPtr<UMaterialInterface> FillMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义围墙材质", EditCondition = "WallHeightCm > 0", EditConditionHides))
+	TSoftObjectPtr<UMaterialInterface> WallMaterial;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "自定义边框材质", EditCondition = "bDrawOutline", EditConditionHides))
+	TSoftObjectPtr<UMaterialInterface> OutlineMaterial;
+};
+
+/** 顶点/拐点竖向全息光束样式（参考 PathTracer 路径节点光柱标记，单 Section 批处理零额外组件开销） */
+USTRUCT(BlueprintType)
+struct RUNTIMEVECTORDRAWING_API FRVDVertexBeamStyle
+{
+	GENERATED_BODY()
+
+	/** 是否在图元顶点/拐点处生成竖向全息光束 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "启用顶点竖向光束"))
+	bool bEnableVertexBeams = false;
+
+	/** 光束布置位置策略 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束布置位置", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	ERVDVertexBeamPlacement Placement = ERVDVertexBeamPlacement::AllVertices;
+
+	/** 光束竖向高度（cm） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束高度(cm)", ClampMin = "20.0", Units = "cm", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	float BeamHeightCm = 360.0f;
+
+	/** 光束底端半径（cm） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束底端半径(cm)", ClampMin = "3.0", Units = "cm", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	float BeamRadiusCm = 22.0f;
+
+	/** 光束顶端半径相对底端倍率（<1 向上收束尖锥，=1 笔直光柱，>1 向上散射光束） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束顶端半径倍率", ClampMin = "0.15", ClampMax = "2.5", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	float BeamTopRadiusRatio = 1.0f;
+
+	/** 光束柱面圆周分段数 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束柱面分段数", ClampMin = "6", ClampMax = "24", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	int32 BeamRadialSegments = 12;
+
+	/** 光束主色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束颜色", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	FLinearColor BeamColor = FLinearColor(0.32f, 0.88f, 1.0f, 1.0f);
+
+	/** 光束自发光强度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束发光强度", ClampMin = "0.1", ClampMax = "15.0", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	float EmissiveStrength = 1.35f;
+
+	/** 光束不透明度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束不透明度", ClampMin = "0.05", ClampMax = "1.0", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	float Opacity = 0.82f;
+
+	/** 光束自下而上渐变消散指数 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束垂直渐隐指数", ClampMin = "0.3", ClampMax = "6.0", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	float GradientPower = 1.75f;
+
+	/** 光束能量脉冲上升速度（0=静止渐变光柱） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "光束流光速度", ClampMin = "-5.0", ClampMax = "5.0", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	float AnimSpeed = 0.75f;
+
+	/** 是否在每个顶点光束底座生成贴地脉冲锚环圆盘 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "生成底部锚点光环", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	bool bShowBaseRing = true;
+
+	/** 底部锚点光环相对光束半径倍率 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "底部光环半径倍率", ClampMin = "1.2", ClampMax = "6.0", EditCondition = "bEnableVertexBeams && bShowBaseRing", EditConditionHides))
+	float BaseRingRadiusMultiplier = 2.6f;
+
+	/** 可选自定义光束材质（留空自动加载插件内置 M_RVD_VertexBeam） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "自定义光束材质", EditCondition = "bEnableVertexBeams", EditConditionHides))
+	TSoftObjectPtr<UMaterialInterface> CustomBeamMaterial;
+};
+
+/**
+ * 材质预设 DataTable 行结构（对应内置 /RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets）：
+ * - 用关键字、中文名称与适用分类统一管理插件全部内置示例材质与项目自定义扩展材质；
+ * - 支持运行时/编辑器通过关键字模糊检索并一键应用材质及推荐配色/动效参数。
+ */
+USTRUCT(BlueprintType)
+struct RUNTIMEVECTORDRAWING_API FRVDMaterialPresetRow : public FTableRowBase
+{
+	GENERATED_BODY()
+
+	/** 预设唯一语义键（与 DataTable RowName 保持一致） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "预设键(Key)"))
+	FName PresetKey = NAME_None;
+
+	/** 中文展示名称 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "中文名称"))
+	FText DisplayName;
+
+	/** 适用的图元材质槽位分类 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "适用分类"))
+	ERVDMaterialCategory Category = ERVDMaterialCategory::Ribbon;
+
+	/** 中英文检索关键字（逗号或空格分隔，如 "蜂窝,六边形,护盾,hex,shield,电子围栏"） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "检索关键字"))
+	FString Keywords;
+
+	/** 视觉特征与使用场景描述 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "效果说明"))
+	FString Description;
+
+	/** 目标材质软引用（留空则仅套用下方推荐配色/参数） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "材质资产"))
+	TSoftObjectPtr<UMaterialInterface> Material;
+
+	/** 推荐主色 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "推荐颜色"))
+	FLinearColor RecommendedColor = FLinearColor(0.14f, 0.72f, 1.0f, 0.85f);
+
+	/** 推荐发光强度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "推荐发光强度"))
+	float RecommendedEmissiveStrength = 1.05f;
+
+	/** 推荐不透明度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "推荐不透明度"))
+	float RecommendedOpacity = 0.84f;
+
+	/** 推荐动画速度 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "推荐动效速度"))
+	float RecommendedAnimSpeed = 0.65f;
+
+	/** 推荐图案平铺密度缩放 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "推荐纹样缩放"))
+	float RecommendedPatternScale = 1.0f;
+
+	/** 推荐条带图案模式（仅 Category == Ribbon 时有效） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Preset", meta = (DisplayName = "推荐条带线型", EditCondition = "Category == ERVDMaterialCategory::Ribbon", EditConditionHides))
+	ERVDRibbonPatternMode RecommendedRibbonPattern = ERVDRibbonPatternMode::FlowChevron;
 };
 
 /** POI 点位图标标注样式 */

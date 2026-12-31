@@ -18,13 +18,19 @@ enum class ERVDBuiltInMaterialSlot : uint8
 {
 	RibbonFlow,
 	RibbonFlowThroughWall,
+	RibbonFlowLaserPulse,
+	RibbonFlowWarningChevron,
 	PipeEnergy,
+	PipeEnergyHelix,
 	PolygonZone,
+	PolygonZoneRadarSweep,
 	PolygonWall,
 	PolygonWallHexShield,
 	PolygonWallHazardStripe,
 	PolygonWallCrossGrid,
 	PolygonWallFogDotMatrix,
+	PolygonWallEnergyCurtain,
+	VertexBeam,
 	POIPulseRing
 };
 
@@ -123,6 +129,42 @@ public:
 		int32 OutlineSectionIndex = 1,
 		int32 WallSectionIndex = 2,
 		int32 TopCapSectionIndex = 3);
+
+	/** 以世界坐标为中心构建圆形 / 椭圆形区域（支持正圆、椭圆、空心环、围墙、顶盖与雷达扫描） */
+	UFUNCTION(BlueprintCallable, Category = "RVD|Circle", meta = (DisplayName = "从世界中心构建圆形/椭圆区域"))
+	bool BuildCircleEllipseFromWorldCenter(
+		const FVector& WorldCenter,
+		const FRVDCircleStyle& Style,
+		int32 FillSectionIndex = 0,
+		int32 OutlineSectionIndex = 1,
+		int32 WallSectionIndex = 2,
+		int32 TopCapSectionIndex = 3);
+
+	/** 以局部坐标为中心构建圆形 / 椭圆形区域 */
+	UFUNCTION(BlueprintCallable, Category = "RVD|Circle", meta = (DisplayName = "从局部中心构建圆形/椭圆区域"))
+	bool BuildCircleEllipseFromLocalCenter(
+		const FVector& LocalCenter,
+		const FRVDCircleStyle& Style,
+		int32 FillSectionIndex = 0,
+		int32 OutlineSectionIndex = 1,
+		int32 WallSectionIndex = 2,
+		int32 TopCapSectionIndex = 3);
+
+	/** 在指定世界坐标锚点集处批量生成竖向全息光束与底部脉冲锚环 */
+	UFUNCTION(BlueprintCallable, Category = "RVD|VertexBeam", meta = (DisplayName = "从世界点批量构建顶点竖向光束"))
+	bool BuildVertexBeamsFromWorldPoints(
+		const TArray<FVector>& WorldAnchorPoints,
+		const FRVDVertexBeamStyle& Style,
+		int32 PillarSectionIndex = 4,
+		int32 BaseRingSectionIndex = 5);
+
+	/** 在指定局部坐标锚点集处批量生成竖向全息光束与底部脉冲锚环 */
+	UFUNCTION(BlueprintCallable, Category = "RVD|VertexBeam", meta = (DisplayName = "从局部点批量构建顶点竖向光束"))
+	bool BuildVertexBeamsFromLocalPoints(
+		const TArray<FVector>& LocalAnchorPoints,
+		const FRVDVertexBeamStyle& Style,
+		int32 PillarSectionIndex = 4,
+		int32 BaseRingSectionIndex = 5);
 
 	/** 直接提交预构建的 FRVDMeshData 至指定 Section（供高级/批处理调用） */
 	bool CommitMeshDataToSection(

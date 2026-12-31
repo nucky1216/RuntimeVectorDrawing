@@ -7,15 +7,16 @@
 #include "RVDTypes.h"
 #include "RVDVectorShapeActor.generated.h"
 
+class UDataTable;
 class URVDVectorMeshComponent;
 class USplineComponent;
 
 /**
- * 通用矢量图形容器 Actor（支持无折叠条带线、3D 管道线、无自交多边形面三态无缝切换）：
- * - 在编辑器视口中拖放即可拉动 Spline 控制点、实时拉大宽度/管径观察零折叠穿模重构；
- * - 在运行期由 URVDDrawingSubsystem 或蓝图动态设置控制点与样式即时生成。
+ * 通用矢量图形容器 Actor（支持无折叠条带线、3D 管道线、无自交多边形面、圆形/椭圆形区域四态无缝切换，并可选顶点竖向光束）：
+ * - Details 面板严格按当前 ShapeType 与子开关动态显示/隐藏参数，零无关干扰项；
+ * - 支持通过内置/自定义材质预设 DataTable 关键字一键检索并套用材质与配色。
  */
-UCLASS(Blueprintable, ClassGroup = (RuntimeVectorDrawing), meta = (DisplayName = "通用矢量图形Actor(条带/管道/面)"))
+UCLASS(Blueprintable, ClassGroup = (RuntimeVectorDrawing), meta = (DisplayName = "通用矢量图形Actor(条带/管道/多边形/圆形)"))
 class RUNTIMEVECTORDRAWING_API ARVDVectorShapeActor : public AActor
 {
 	GENERATED_BODY()
@@ -32,12 +33,12 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RVD|Shape", meta = (DisplayName = "矢量网格渲染组件"))
 	TObjectPtr<URVDVectorMeshComponent> VectorMeshComp = nullptr;
 
-	/** 当前图元形态（Ribbon / Pipe / Polygon） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "图元类型"))
+	/** 当前图元形态（Ribbon / Pipe / Polygon / CircleEllipse；POI 请使用 ARVDPOIActor） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "图元类型", InvalidEnumValues = "POI"))
 	ERVDPrimitiveType ShapeType = ERVDPrimitiveType::Ribbon;
 
-	/** 是否使用 Spline 曲线插值采样（false 时直接按线性折线控制点构网，适合鼠标点选的折线与多边形） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "使用Spline平滑采样", EditCondition = "ShapeType != ERVDPrimitiveType::Polygon", EditConditionHides))
+	/** 是否使用 Spline 曲线插值采样（仅条带线与 3D 管道线显示；多边形与圆形自动隐藏） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "使用Spline平滑采样", EditCondition = "ShapeType == ERVDPrimitiveType::Ribbon || ShapeType == ERVDPrimitiveType::Pipe", EditConditionHides))
 	bool bUseSplineSampling = true;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "条带线样式", EditCondition = "ShapeType == ERVDPrimitiveType::Ribbon", EditConditionHides))
@@ -49,14 +50,29 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "多边形面样式", EditCondition = "ShapeType == ERVDPrimitiveType::Polygon", EditConditionHides))
 	FRVDPolygonStyle PolygonStyle;
 
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "编辑期实时重建"))
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Shape", meta = (DisplayName = "圆形/椭圆区域样式", EditCondition = "ShapeType == ERVDPrimitiveType::CircleEllipse", EditConditionHides))
+	FRVDCircleStyle CircleStyle;
+
+	/** 顶点/拐点竖向全息光束配置（适用于全部形态，关闭时所有子参数自动隐藏） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|VertexBeam", meta = (DisplayName = "顶点竖向光束样式"))
+	FRVDVertexBeamStyle VertexBeamStyle;
+
+	/** 材质预设 DataTable（留空自动使用内置 /RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|MaterialPreset", meta = (DisplayName = "材质预设表(留空用内置表)"))
+	TSoftObjectPtr<UDataTable> MaterialPresetTable;
+
+	/** 输入中英文关键字或 PresetKey（如 "蜂窝"、"雷达"、"激光"、"警示"、"光束"），回车即可自动查表换肤 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|MaterialPreset", meta = (DisplayName = "按关键字套用材质预设"))
+	FString MaterialPresetKeyword;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|EditorPreview", meta = (DisplayName = "编辑期实时重建"))
 	bool bAutoRebuildInConstruction = true;
 
 	/** 编辑器快速测试预设（切换该下拉选项即可立即套用对应控制点与样式并预览） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|EditorPreview", meta = (DisplayName = "快捷测试预设"))
 	ERVDEditorShapePreset QuickPreset = ERVDEditorShapePreset::RightAngle90;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RVD|Shape", meta = (DisplayName = "图元唯一ID"))
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "RVD|Diagnostics", meta = (DisplayName = "图元唯一ID"))
 	FGuid ItemId;
 
 	// ==================== 实时几何诊断统计（只读，调参时即时刷新） ====================
@@ -73,13 +89,13 @@ public:
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "RVD|Diagnostics", meta = (DisplayName = "路径长度/周长(米)"))
 	float LastLengthOrPerimeterMeters = 0.0f;
 
-	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "RVD|Diagnostics", meta = (DisplayName = "净面积(平方米)"))
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "RVD|Diagnostics", meta = (DisplayName = "净面积(平方米)", EditCondition = "ShapeType != ERVDPrimitiveType::Pipe", EditConditionHides))
 	float LastAreaSquareMeters = 0.0f;
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Transient, Category = "RVD|Diagnostics", meta = (DisplayName = "最近一次构建状态"))
 	FString LastBuildStatus;
 
-	/** 按当前 Spline 控制点与样式立即重建网格 */
+	/** 按当前参数与控制点立即重建网格 */
 	UFUNCTION(BlueprintCallable, CallInEditor, Category = "RVD|EditorPreview", meta = (DisplayName = "立即重建矢量网格"))
 	bool RebuildShape();
 
@@ -87,33 +103,17 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "RVD|EditorPreview", meta = (DisplayName = "应用编辑器测试预设"))
 	bool ApplyEditorPreset(ERVDEditorShapePreset Preset);
 
-	/** 一键应用 90° 直角急弯预设 */
-	UFUNCTION(CallInEditor, Category = "RVD|EditorPreview", meta = (DisplayName = "预设:90°直角急弯"))
-	void PresetRightAngle90() { ApplyEditorPreset(ERVDEditorShapePreset::RightAngle90); }
-
-	/** 一键应用 30° 锐角发卡弯（极端防折叠测试） */
-	UFUNCTION(CallInEditor, Category = "RVD|EditorPreview", meta = (DisplayName = "预设:30°锐角发卡弯"))
-	void PresetHairpin30() { ApplyEditorPreset(ERVDEditorShapePreset::Hairpin30); }
-
-	/** 一键应用 S 形平滑曲线预设 */
-	UFUNCTION(CallInEditor, Category = "RVD|EditorPreview", meta = (DisplayName = "预设:S形平滑曲线"))
-	void PresetSCurve() { ApplyEditorPreset(ERVDEditorShapePreset::SCurveSmooth); }
-
-	/** 一键应用闭合环形赛道预设 */
-	UFUNCTION(CallInEditor, Category = "RVD|EditorPreview", meta = (DisplayName = "预设:闭合环形赛道"))
-	void PresetClosedLoop() { ApplyEditorPreset(ERVDEditorShapePreset::ClosedLoopTrack); }
-
-	/** 一键应用自交 8 字多边形预设 */
-	UFUNCTION(CallInEditor, Category = "RVD|EditorPreview", meta = (DisplayName = "预设:自交8字多边形"))
-	void PresetFigure8Polygon() { ApplyEditorPreset(ERVDEditorShapePreset::SelfIntersectingFigure8); }
-
-	/** 一键应用带全息围墙+顶盖的 3D 电子围栏预设 */
-	UFUNCTION(CallInEditor, Category = "RVD|EditorPreview", meta = (DisplayName = "预设:3D电子围栏(带盖)"))
-	void PresetHologramWallWithCap() { ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap); }
+	/** 按 MaterialPresetKeyword 查表并应用对应材质预设 */
+	UFUNCTION(BlueprintCallable, CallInEditor, Category = "RVD|MaterialPreset", meta = (DisplayName = "按关键字应用材质预设"))
+	bool ApplyMaterialPresetByCurrentKeyword();
 
 	/** 运行时替换世界坐标控制点并重建指定形态图形 */
 	UFUNCTION(BlueprintCallable, Category = "RVD|Shape", meta = (DisplayName = "设置世界控制点并重建"))
 	bool SetWorldPointsAndRebuild(const TArray<FVector>& WorldPoints, ERVDPrimitiveType InShapeType, bool bSmoothSpline = false);
+
+	/** 运行时以世界坐标中心构建圆形/椭圆区域 */
+	UFUNCTION(BlueprintCallable, Category = "RVD|Shape", meta = (DisplayName = "设置圆形/椭圆中心并重建"))
+	bool SetCircleCenterAndRebuild(const FVector& WorldCenter, const FRVDCircleStyle& InCircleStyle);
 
 	UFUNCTION(BlueprintPure, Category = "RVD|Shape", meta = (DisplayName = "获取全部世界控制点"))
 	void GetWorldControlPoints(TArray<FVector>& OutWorldPoints) const;
@@ -129,6 +129,7 @@ protected:
 #endif
 
 private:
+	void CollectVertexBeamAnchorWorldPoints(const TArray<FVector>& ControlWorldPoints, TArray<FVector>& OutAnchors) const;
 	void RefreshDiagnosticsFromMeshComponent(bool bBuildResult);
 #if WITH_EDITOR
 	void BindEditorMeshPropertyDelegate();

@@ -1,11 +1,14 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Misc/AutomationTest.h"
+#include "Engine/DataTable.h"
 #include "Engine/World.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "RVDDrawingSubsystem.h"
 #include "RVDGeometryBuilder.h"
+#include "RVDJsonBlueprintLibrary.h"
+#include "RVDMaterialPresetLibrary.h"
 #include "RVDPOIActor.h"
 #include "RVDPrimitivesComponent.h"
 #include "RVDVectorShapeActor.h"
@@ -467,16 +470,22 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 {
-	const TCHAR* ExpectedPaths[10] = {
+	const TCHAR* ExpectedPaths[16] = {
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_LaserPulse.M_RVD_RibbonFlow_LaserPulse"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_WarningChevron.M_RVD_RibbonFlow_WarningChevron"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy_Helix.M_RVD_PipeEnergy_Helix"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone_RadarSweep.M_RVD_PolygonZone_RadarSweep"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall.M_RVD_PolygonWall"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HexShield.M_RVD_PolygonWall_HexShield"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HazardStripe.M_RVD_PolygonWall_HazardStripe"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CrossGrid.M_RVD_PolygonWall_CrossGrid"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix.M_RVD_PolygonWall_FogDotMatrix"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_VertexBeam.M_RVD_VertexBeam"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing")
 	};
 
@@ -487,7 +496,8 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 		{
 			TestEqual(FString::Printf(TEXT("材质 %s 应为 BLEND_Translucent"), Path), static_cast<int32>(Mat->BlendMode), static_cast<int32>(BLEND_Translucent));
 			TestEqual(FString::Printf(TEXT("材质 %s 应为 MTP_AfterDOF 隔离Lumen反馈且经TAA抗锯齿"), Path), static_cast<int32>(Mat->TranslucencyPass.GetValue()), static_cast<int32>(MTP_AfterDOF));
-			if (FCString::Strstr(Path, TEXT("RibbonFlow")) != nullptr)
+			if (FCString::Strstr(Path, TEXT("M_RVD_RibbonFlow.M_RVD_RibbonFlow")) != nullptr
+				|| FCString::Strstr(Path, TEXT("M_RVD_RibbonFlow_ThroughWall")) != nullptr)
 			{
 				TestTrue(TEXT("条带材质应启用原生 TwoSided 替代双层共面几何体"), static_cast<bool>(Mat->TwoSided));
 				float DefaultPatternMode = -1.0f;
@@ -505,10 +515,39 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 ScaleUV 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("ScaleUV")), DefaultScaleUV));
 				TestTrue(FString::Printf(TEXT("围墙材质 %s 必须暴露 BackgroundFill 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("BackgroundFill")), DefaultBgFill));
 			}
+			if (FCString::Strstr(Path, TEXT("M_RVD_VertexBeam")) != nullptr)
+			{
+				TestTrue(TEXT("顶点光束材质应启用 TwoSided"), static_cast<bool>(Mat->TwoSided));
+				float Val = -1.0f;
+				TestTrue(TEXT("顶点光束材质应暴露 GradientPower 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GradientPower")), Val));
+				TestTrue(TEXT("顶点光束材质应暴露 AnimSpeed 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("AnimSpeed")), Val));
+			}
+			if (FCString::Strstr(Path, TEXT("RadarSweep")) != nullptr)
+			{
+				float Val = -1.0f;
+				TestTrue(TEXT("雷达扫描面材质应暴露 AnimSpeed 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("AnimSpeed")), Val));
+				TestTrue(TEXT("雷达扫描面材质应暴露 GridDensity 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("GridDensity")), Val));
+			}
 			if (FCString::Strstr(Path, TEXT("ThroughWall")) != nullptr)
 			{
 				TestTrue(TEXT("ThroughWall 材质必须启用 bDisableDepthTest"), static_cast<bool>(Mat->bDisableDepthTest));
 			}
+		}
+	}
+
+	// 验证关键字材质预设 DataTable 与模糊检索 API
+	UDataTable* PresetTable = URVDMaterialPresetLibrary::GetDefaultMaterialPresetTable();
+	if (TestNotNull(TEXT("内置材质预设表 DT_RVD_MaterialPresets 必须存在且可加载"), PresetTable))
+	{
+		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 20 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
+			PresetTable->GetRowMap().Num() >= 20);
+
+		const TCHAR* SearchTerms[5] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光束"), TEXT("螺旋") };
+		for (const TCHAR* Term : SearchTerms)
+		{
+			TArray<FRVDMaterialPresetRow> Matches;
+			URVDMaterialPresetLibrary::SearchMaterialPresetsByKeyword(Term, false, ERVDMaterialCategory::Ribbon, Matches, PresetTable);
+			TestTrue(FString::Printf(TEXT("关键字 [%s] 应至少匹配到 1 条材质预设(实际=%d)"), Term, Matches.Num()), Matches.Num() >= 1);
 		}
 	}
 	return true;
@@ -530,13 +569,15 @@ bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
 	ARVDVectorShapeActor* ShapeActor = EditorWorld->SpawnActor<ARVDVectorShapeActor>();
 	if (TestNotNull(TEXT("应成功生成 ARVDVectorShapeActor"), ShapeActor))
 	{
-		const ERVDEditorShapePreset AllPresets[6] = {
+		const ERVDEditorShapePreset AllPresets[8] = {
 			ERVDEditorShapePreset::RightAngle90,
 			ERVDEditorShapePreset::Hairpin30,
 			ERVDEditorShapePreset::SCurveSmooth,
 			ERVDEditorShapePreset::ClosedLoopTrack,
 			ERVDEditorShapePreset::SelfIntersectingFigure8,
-			ERVDEditorShapePreset::HologramWallWithCap
+			ERVDEditorShapePreset::HologramWallWithCap,
+			ERVDEditorShapePreset::CircleRadarZone,
+			ERVDEditorShapePreset::EllipseEnergyFence
 		};
 
 		for (const ERVDEditorShapePreset Preset : AllPresets)
@@ -546,22 +587,33 @@ bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
 				ShapeActor->LastTriangleCount > 0 && ShapeActor->LastVertexCount > 0 && ShapeActor->LastLengthOrPerimeterMeters > 0.1f);
 		}
 
-		// 验证 5 套多边形围墙示例材质风格均可无报错切换并产出有效围墙+顶盖段
-		const ERVDPolygonWallStyle AllWallStyles[5] = {
+		// 验证 6 套多边形围墙示例材质风格均可无报错切换并产出有效围墙+顶盖段
+		const ERVDPolygonWallStyle AllWallStyles[6] = {
 			ERVDPolygonWallStyle::HologramScan,
 			ERVDPolygonWallStyle::HexEnergyShield,
 			ERVDPolygonWallStyle::HazardStripe,
 			ERVDPolygonWallStyle::DualLayerCrossGrid,
-			ERVDPolygonWallStyle::FogDotMatrix
+			ERVDPolygonWallStyle::FogDotMatrix,
+			ERVDPolygonWallStyle::EnergyCurtain
 		};
 		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::HologramWallWithCap);
+		ShapeActor->VertexBeamStyle.bEnableVertexBeams = false;
 		for (const ERVDPolygonWallStyle WallStyle : AllWallStyles)
 		{
 			ShapeActor->PolygonStyle.WallStyle = WallStyle;
 			TestTrue(FString::Printf(TEXT("围墙示例材质风格 %d 重建应成功"), static_cast<int32>(WallStyle)), ShapeActor->RebuildShape());
-			TestEqual(FString::Printf(TEXT("带底面+边框+围墙+顶盖时活跃段数应为 4 (风格 %d)"), static_cast<int32>(WallStyle)),
+			TestEqual(FString::Printf(TEXT("无光束时带底面+边框+围墙+顶盖活跃段数应为 4 (风格 %d)"), static_cast<int32>(WallStyle)),
 				ShapeActor->LastActiveSectionCount, 4);
 		}
+
+		// 开启顶点光束 + 底座脉冲环，活跃段数应升至 6（4 + 光束柱 + 底座环）
+		ShapeActor->VertexBeamStyle.bEnableVertexBeams = true;
+		ShapeActor->VertexBeamStyle.bShowBaseRing = true;
+		TestTrue(TEXT("启用顶点光束后重建应成功"), ShapeActor->RebuildShape());
+		TestEqual(TEXT("启用顶点光束+底座环后活跃段数应为 6"), ShapeActor->LastActiveSectionCount, 6);
+
+		// 按关键字从 DataTable 换肤验证
+		TestTrue(TEXT("按关键字 '蜂窝' 换肤应成功"), URVDMaterialPresetLibrary::ApplyMaterialPresetByKeywordToShapeActor(ShapeActor, TEXT("蜂窝")));
 	}
 
 	ARVDPOIActor* POIActor = EditorWorld->SpawnActor<ARVDPOIActor>();
@@ -708,6 +760,209 @@ bool FRVDRibbonCornerUVUniformFlowTest::RunTest(const FString& Parameters)
 			ArcOuterPts >= 3 && MaxArcVErr < 0.05f);
 	}
 
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDCircleEllipseAndVertexBeamsTest,
+	"RuntimeVectorDrawing.Geometry.CircleEllipseRingWallAndVertexBeams",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDCircleEllipseAndVertexBeamsTest::RunTest(const FString& Parameters)
+{
+	using namespace RVDTestHelpers;
+
+	auto CountInwardTris = [](const FRVDMeshData& Mesh) -> int32
+	{
+		int32 InwardCount = 0;
+		const int32 NumTris = Mesh.GetTriangleCount();
+		for (int32 t = 0; t < NumTris; ++t)
+		{
+			const int32 I0 = Mesh.Triangles[t * 3 + 0];
+			const int32 I1 = Mesh.Triangles[t * 3 + 1];
+			const int32 I2 = Mesh.Triangles[t * 3 + 2];
+			const FVector FrontN = FVector::CrossProduct(Mesh.Vertices[I2] - Mesh.Vertices[I0], Mesh.Vertices[I1] - Mesh.Vertices[I0]);
+			const FVector AvgN = (Mesh.Normals[I0] + Mesh.Normals[I1] + Mesh.Normals[I2]).GetSafeNormal();
+			if (FVector::DotProduct(FrontN, AvgN) <= 0.0)
+			{
+				++InwardCount;
+			}
+		}
+		return InwardCount;
+	};
+
+	// 1. 实心正圆雷达扫描区（R=400cm）
+	{
+		FRVDCircleStyle Style;
+		Style.bUniformCircle = true;
+		Style.RadiusXCm = 400.0f;
+		Style.CircleSegments = 64;
+		Style.InnerHoleRadiusRatio = 0.0f;
+		Style.FillStyle = ERVDZoneFillStyle::RadarSweep;
+		Style.WallHeightCm = 220.0f;
+		Style.bGenerateTopCap = false;
+		Style.bDrawOutline = true;
+
+		FRVDMeshData FillMesh, OutlineMesh, WallMesh;
+		TestTrue(TEXT("实心正圆雷达区应构建成功"),
+			FRVDGeometryBuilder::BuildCircleEllipseMesh(FVector(100.0, 200.0, 0.0), Style, FillMesh, &OutlineMesh, &WallMesh, nullptr));
+
+		VerifyTopSurface2DFoldFree(*this, FillMesh, TEXT("实心正圆底面"));
+		TestEqual(TEXT("正圆围墙全部三角面必须朝外(0内翻)"), CountInwardTris(WallMesh), 0);
+
+		const double ExpectedArea = PI * 400.0 * 400.0;
+		const double AreaErr = FMath::Abs(FillMesh.ExpectedNetAreaCm2 - ExpectedArea) / ExpectedArea;
+		TestTrue(FString::Printf(TEXT("正圆面积精度误差(%.3f%%)应 < 1.5%%"), AreaErr * 100.0), AreaErr < 0.015);
+
+		// 验证雷达极坐标 UV：中心顶点 UV=(0.5, 0.5)，所有外缘顶点距 (0.5, 0.5) 距离为 0.5
+		TestTrue(TEXT("实心正圆中心顶点 UV 必须位于 (0.5, 0.5)"),
+			FVector2D::Distance(FillMesh.UVs[0], FVector2D(0.5f, 0.5f)) < 0.001f);
+		float MaxRimErr = 0.0f;
+		for (int32 i = 1; i < FillMesh.UVs.Num(); ++i)
+		{
+			MaxRimErr = FMath::Max(MaxRimErr, FMath::Abs(FVector2D::Distance(FillMesh.UVs[i], FVector2D(0.5f, 0.5f)) - 0.5f));
+		}
+		TestTrue(FString::Printf(TEXT("雷达扫描外圈 UV 半径必须精确等于 0.5 (MaxErr=%.4f)"), MaxRimErr), MaxRimErr < 0.01f);
+	}
+
+	// 2. 带内孔的旋转椭圆形 3D 围栏+顶盖
+	{
+		FRVDCircleStyle Style;
+		Style.bUniformCircle = false;
+		Style.RadiusXCm = 500.0f;
+		Style.RadiusYCm = 300.0f;
+		Style.EllipseYawDeg = 30.0f;
+		Style.CircleSegments = 64;
+		Style.InnerHoleRadiusRatio = 0.4f;
+		Style.WallHeightCm = 200.0f;
+		Style.bGenerateTopCap = true;
+		Style.HeightOffsetCm = 6.0f;
+
+		FRVDMeshData FillMesh, OutlineMesh, WallMesh, TopCapMesh;
+		TestTrue(TEXT("带内孔旋转椭圆 3D 围墙+顶盖应构建成功"),
+			FRVDGeometryBuilder::BuildCircleEllipseMesh(FVector::ZeroVector, Style, FillMesh, &OutlineMesh, &WallMesh, &TopCapMesh));
+
+		VerifyTopSurface2DFoldFree(*this, FillMesh, TEXT("环形椭圆底面"));
+		VerifyTopSurface2DFoldFree(*this, TopCapMesh, TEXT("环形椭圆顶盖"));
+		TestEqual(TEXT("环形椭圆内外双墙全部三角面必须朝外(0内翻)"), CountInwardTris(WallMesh), 0);
+
+		const double ExpectedRingArea = PI * 500.0 * 300.0 * (1.0 - 0.4 * 0.4);
+		const double RingAreaErr = FMath::Abs(FillMesh.ExpectedNetAreaCm2 - ExpectedRingArea) / ExpectedRingArea;
+		TestTrue(FString::Printf(TEXT("环形椭圆净面积误差(%.3f%%)应 < 1.5%%"), RingAreaErr * 100.0), RingAreaErr < 0.015);
+		TestTrue(TEXT("环形椭圆顶盖 Z 应抬升至 ~206cm"), FMath::Abs(TopCapMesh.Vertices[0].Z - 206.0) < 1.0);
+	}
+
+	// 3. 批量顶点竖向光束 + 底座脉冲环
+	{
+		const TArray<FVector> Anchors = {
+			FVector(0, 0, 0), FVector(600, 0, 0), FVector(600, 600, 0), FVector(0, 600, 0)
+		};
+		FRVDVertexBeamStyle BeamStyle;
+		BeamStyle.bEnableVertexBeams = true;
+		BeamStyle.BeamHeightCm = 400.0f;
+		BeamStyle.BeamRadiusCm = 22.0f;
+		BeamStyle.BeamRadialSegments = 12;
+		BeamStyle.bShowBaseRing = true;
+
+		FRVDMeshData PillarMesh, BaseRingMesh;
+		TestTrue(TEXT("4 顶点合批竖向光束应构建成功"),
+			FRVDGeometryBuilder::BuildVertexBeamsMesh(Anchors, BeamStyle, PillarMesh, &BaseRingMesh));
+		TestEqual(TEXT("竖向光束全部三角面必须朝外(0内翻)"), CountInwardTris(PillarMesh), 0);
+		TestEqual(TEXT("4 个顶点底座脉冲环顶点数应等于 4*4=16"), BaseRingMesh.Vertices.Num(), 16);
+		TestEqual(TEXT("4 个顶点底座脉冲环三角面数应等于 4*2=8"), BaseRingMesh.GetTriangleCount(), 8);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDJsonLibraryGenerationTest,
+	"RuntimeVectorDrawing.JSON.JsonLibrarySpawnBatchAndUpdate",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDJsonLibraryGenerationTest::RunTest(const FString& Parameters)
+{
+	UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false, FName(TEXT("RVDJsonTestWorld")));
+	if (!TestNotNull(TEXT("应成功创建 JSON 独立测试 World"), TestWorld))
+	{
+		return false;
+	}
+
+	FWorldContext& WorldContext = GEngine->CreateNewWorldContext(EWorldType::Game);
+	WorldContext.SetCurrentWorld(TestWorld);
+
+	URVDDrawingSubsystem* Sub = TestWorld->GetSubsystem<URVDDrawingSubsystem>();
+	if (TestNotNull(TEXT("应获取到 URVDDrawingSubsystem"), Sub))
+	{
+		FRVDDrawInteractionConfig Cfg = Sub->GetInteractionConfig();
+		Cfg.bEnableBuiltInMouseInput = false;
+		Sub->SetInteractionConfig(Cfg);
+
+		// 1) 使用 BuildExampleJsonLibraryObject + SpawnFromJsonLibraryObject 逐一生成 5 类图元
+		const ERVDPrimitiveType AllTypes[5] = {
+			ERVDPrimitiveType::POI,
+			ERVDPrimitiveType::Ribbon,
+			ERVDPrimitiveType::Pipe,
+			ERVDPrimitiveType::Polygon,
+			ERVDPrimitiveType::CircleEllipse
+		};
+
+		FGuid FirstRibbonId;
+		for (const ERVDPrimitiveType Type : AllTypes)
+		{
+			const FJsonLibraryObject ExampleObj = URVDJsonBlueprintLibrary::BuildExampleJsonLibraryObject(Type);
+			TestTrue(FString::Printf(TEXT("类型 %d 示例 JsonLibraryObject 必须有效"), static_cast<int32>(Type)), ExampleObj.IsValid());
+
+			FGuid SpawnedId;
+			FString ErrMsg;
+			const bool bSpawned = URVDJsonBlueprintLibrary::SpawnFromJsonLibraryObject(TestWorld, ExampleObj, SpawnedId, ErrMsg);
+			TestTrue(FString::Printf(TEXT("类型 %d 通过 JsonLibraryObject 生成应成功 (Err=%s)"), static_cast<int32>(Type), *ErrMsg),
+				bSpawned && SpawnedId.IsValid());
+			if (Type == ERVDPrimitiveType::Ribbon)
+			{
+				FirstRibbonId = SpawnedId;
+			}
+		}
+		TestEqual(TEXT("5 类示例图元逐一生成后总数应为 5"), Sub->GetDrawnItemCount(), 5);
+
+		// 2) 原地热更新条带控制点与宽度
+		const FJsonLibraryObject UpdateObj = FJsonLibraryObject::Parse(TEXT("{"
+			"\"points\": [[0,0,0],[1500,0,0],[1500,1500,0]],"
+			"\"style\": {\"widthCm\": 320, \"color\": \"#FF6B35FF\"},"
+			"\"vertexBeams\": {\"enabled\": true, \"heightCm\": 500}"
+			"}"));
+		FString UpdateErr;
+		TestTrue(FString::Printf(TEXT("原地热更新条带应成功 (Err=%s)"), *UpdateErr),
+			URVDJsonBlueprintLibrary::UpdateItemFromJsonLibraryObject(TestWorld, FirstRibbonId, UpdateObj, UpdateErr));
+		FRVDDrawnItemRecord UpdatedRec;
+		TestTrue(TEXT("应能查回更新后的条带记录"), Sub->GetDrawnItemRecord(FirstRibbonId, UpdatedRec));
+		TestTrue(FString::Printf(TEXT("更新后的条带长度(%.1fcm)应接近 3000cm"), UpdatedRec.LengthOrPerimeterCm),
+			UpdatedRec.LengthOrPerimeterCm > 2800.0f);
+
+		// 3) FJsonLibraryList 批量生成 3 个图元（含圆形雷达、关键字换肤多边形与带光束条带）
+		const FString BatchJson = TEXT("["
+			"{\"type\":\"circle\",\"center\":[2000,0,0],\"style\":{\"radiusCm\":450,\"fillStyle\":\"RadarSweep\",\"wallHeightCm\":200,\"wallStyle\":\"EnergyCurtain\"}},"
+			"{\"type\":\"polygon\",\"points\":[[0,2000,0],[800,2000,0],[800,2800,0],[0,2800,0]],\"materialPreset\":\"蜂窝\",\"style\":{\"wallHeightCm\":240,\"topCap\":true}},"
+			"{\"type\":\"ribbon\",\"points\":[[-500,0,0],[-500,900,0]],\"style\":{\"widthCm\":180,\"patternMode\":\"Dashed\"},\"vertexBeams\":true}"
+			"]");
+		const FJsonLibraryList BatchList = FJsonLibraryList::Parse(BatchJson);
+		TestTrue(TEXT("批量 FJsonLibraryList 解析必须有效"), BatchList.IsValid());
+
+		TArray<FGuid> BatchIds;
+		FString BatchErr;
+		const int32 BatchCount = URVDJsonBlueprintLibrary::SpawnBatchFromJsonLibraryList(TestWorld, BatchList, BatchIds, BatchErr);
+		TestEqual(FString::Printf(TEXT("批量应成功生成 3 个图元 (Err=%s)"), *BatchErr), BatchCount, 3);
+		TestEqual(TEXT("全部图元总数应为 8"), Sub->GetDrawnItemCount(), 8);
+
+		// 4) 导出为 FJsonLibraryList
+		const FJsonLibraryList Exported = URVDJsonBlueprintLibrary::ExportDrawnItemsToJsonLibraryList(TestWorld);
+		TestEqual(TEXT("导出的 JsonLibraryList 元素数应等于 8"), Exported.Count(), 8);
+
+		Sub->ClearAllDrawnItems();
+	}
+
+	TestWorld->DestroyWorld(false);
+	GEngine->DestroyWorldContext(TestWorld);
 	return true;
 }
 

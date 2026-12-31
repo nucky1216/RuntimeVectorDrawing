@@ -3,8 +3,10 @@
 #include "RVDMaterialAssetsBuilderCommandlet.h"
 
 #include "AssetRegistry/AssetRegistryModule.h"
+#include "Engine/DataTable.h"
 #include "HAL/FileManager.h"
 #include "Materials/Material.h"
+#include "RVDTypes.h"
 #include "Materials/MaterialExpressionCameraVectorWS.h"
 #include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionConstant.h"
@@ -726,6 +728,602 @@ namespace RVDMatBuilderInternal
 		);
 		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_FogDotMatrix"), Code, 0.96f, 0.78f, 1.80f, 0.45f, 1.0f, 0.35f);
 	}
+
+	/**
+	 * 11) 多边形 3D 围墙示例 6 — 垂直能量光柱幕帘（M_RVD_PolygonWall_EnergyCurtain，参考 MapBorderCollection M_Border_Anim_C）：
+	 * 高密度竖向交错上升能量流光柱 + 双层错频竖纹 + 底部接地强光带 + fwidth 抗闪烁低通。
+	 */
+	static bool BuildPolygonWallEnergyCurtainMaterial(const FString& AssetName)
+	{
+		const FString Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float sc = clamp(ScaleUV, 0.2, 8.0);\n"
+			"float bg = saturate(BackgroundFill);\n"
+			"float gradFade = pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.25, 6.0));\n"
+			"float colCoord = UV.x * 10.0 * sc;\n"
+			"float colDeriv = fwidth(colCoord);\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.44, colDeriv);\n"
+			"float colId = floor(colCoord);\n"
+			"float colFrac = abs(frac(colCoord) - 0.5);\n"
+			"float colMask = (1.0 - smoothstep(0.10, 0.32, colFrac)) * detailW;\n"
+			"float colRand = frac(sin(colId * 12.9898) * 43758.5453);\n"
+			"float streamPhase = frac(h * 1.6 - Time * ScanSpeed * (0.65 + colRand * 0.75) + colRand);\n"
+			"float streak = smoothstep(0.0, 0.14, streamPhase) * (1.0 - smoothstep(0.14, 0.55, streamPhase));\n"
+			"float curtain = lerp(0.32, colMask * (0.35 + streak * 0.65), detailW);\n"
+			"float baseLine = 1.0 - smoothstep(0.0, 0.075, h);\n"
+			"float alpha = saturate((bg * 0.36 + curtain * 0.74) * gradFade + baseLine * 0.70);\n"
+			"float lum = 0.78 + curtain * 0.44 + baseLine * 0.58;\n"
+			"return float2(lum, alpha);\n"
+		);
+		return BuildProceduralPolygonWallMaterial(AssetName, TEXT("RVD_PolygonWall_EnergyCurtain"), Code, 1.06f, 0.84f, 1.35f, 0.65f, 1.0f, 0.18f);
+	}
+
+	/**
+	 * 12) 条带示例 2 — 激光双轨核心流光材质（M_RVD_RibbonFlow_LaserPulse）：
+	 * 中央高亮能量核心激光束 + 双侧精密护轨线 + 沿线滑行能量脉冲节点 + fwidth 防远景闪烁。
+	 */
+	static bool BuildRibbonLaserPulseMaterial(const FString& AssetName)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
+
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.02f, -700, -20);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.88f, -700, 70);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 0.85f, -700, 160);
+		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 250);
+
+		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
+		CustomNode->Description = TEXT("RVD_RibbonLaserDualRail");
+		CustomNode->OutputType = CMOT_Float4;
+		CustomNode->Inputs.Empty();
+		AddCustomInput(CustomNode, TEXT("UV"), TexCoord);
+		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
+		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
+		AddCustomInput(CustomNode, TEXT("ScaleUV"), ScaleUVParam);
+		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
+		AddCustomInput(CustomNode, TEXT("TintColor"), ColorParam);
+		CustomNode->Code = TEXT(
+			"float v = saturate(UV.y);\n"
+			"float centerDist = abs(v - 0.5) * 2.0;\n"
+			"float edgeSoft = 1.0 - smoothstep(0.84, 1.0, centerDist);\n"
+			"float coreLaser = 1.0 - smoothstep(0.08, 0.24, centerDist);\n"
+			"float sideRails = (1.0 - smoothstep(0.04, 0.11, abs(centerDist - 0.78))) * 0.82;\n"
+			"float uScaled = UV.x * max(ScaleUV, 0.1);\n"
+			"float uDeriv = fwidth(uScaled);\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.45, uDeriv);\n"
+			"float pulsePhase = frac(uScaled - Time * AnimSpeed);\n"
+			"float pulseNode = smoothstep(0.0, 0.14, pulsePhase) * (1.0 - smoothstep(0.14, 0.42, pulsePhase)) * detailW;\n"
+			"float3 baseCol = BaseColor.rgb * TintColor.rgb;\n"
+			"float3 hotCore = lerp(baseCol, float3(0.88, 0.98, 1.0), 0.72);\n"
+			"float hiMask = saturate(coreLaser * (0.65 + pulseNode * 0.35) + sideRails * 0.55);\n"
+			"float3 outRGB = lerp(baseCol * 0.82, hotCore, hiMask);\n"
+			"float alpha = saturate((0.24 + coreLaser * 0.72 + sideRails * 0.62 + pulseNode * coreLaser * 0.25) * edgeSoft);\n"
+			"return float4(outRGB, alpha);\n"
+		);
+
+		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 40);
+		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
+		RGBMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
+		AlphaMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 100, -40);
+		RawEmissive->A.Connect(0, RGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, RawEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
+
+	/**
+	 * 13) 条带示例 3 — 高警示双尖头警戒带（M_RVD_RibbonFlow_WarningChevron）：
+	 * 高对比双层警示 V 字箭头 + 双侧醒目实边警戒框 + 能量守恒平滑流动。
+	 */
+	static bool BuildRibbonWarningChevronMaterial(const FString& AssetName)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
+
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 0.96f, -700, -20);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.88f, -700, 70);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 0.65f, -700, 160);
+		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 250);
+
+		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
+		CustomNode->Description = TEXT("RVD_RibbonWarningDoubleChevron");
+		CustomNode->OutputType = CMOT_Float4;
+		CustomNode->Inputs.Empty();
+		AddCustomInput(CustomNode, TEXT("UV"), TexCoord);
+		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
+		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
+		AddCustomInput(CustomNode, TEXT("ScaleUV"), ScaleUVParam);
+		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
+		AddCustomInput(CustomNode, TEXT("TintColor"), ColorParam);
+		CustomNode->Code = TEXT(
+			"float v = saturate(UV.y);\n"
+			"float centerDist = abs(v - 0.5) * 2.0;\n"
+			"float edgeClip = 1.0 - smoothstep(0.90, 1.0, centerDist);\n"
+			"float borderRim = (1.0 - smoothstep(0.03, 0.09, abs(centerDist - 0.86))) * 0.9;\n"
+			"float uScaled = UV.x * 1.45 * max(ScaleUV, 0.1);\n"
+			"float uDeriv = fwidth(uScaled);\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.44, uDeriv);\n"
+			"float chevPhase = frac(uScaled + centerDist * 0.36 - Time * AnimSpeed);\n"
+			"float bar1 = smoothstep(0.06, 0.13, chevPhase) * (1.0 - smoothstep(0.28, 0.35, chevPhase));\n"
+			"float bar2 = smoothstep(0.46, 0.53, chevPhase) * (1.0 - smoothstep(0.68, 0.75, chevPhase));\n"
+			"float chev = lerp(0.45, saturate(bar1 + bar2), detailW);\n"
+			"float3 baseCol = BaseColor.rgb * TintColor.rgb;\n"
+			"float3 darkCol = baseCol * 0.35;\n"
+			"float3 hiCol = lerp(baseCol, float3(1.0, 0.94, 0.76), 0.42);\n"
+			"float3 outRGB = lerp(darkCol, hiCol, saturate(chev + borderRim * 0.85));\n"
+			"float alpha = saturate((0.46 + chev * 0.46 + borderRim * 0.50) * edgeClip);\n"
+			"return float4(outRGB, alpha);\n"
+		);
+
+		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 40);
+		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
+		RGBMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
+		AlphaMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 100, -40);
+		RawEmissive->A.Connect(0, RGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, RawEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
+
+	/**
+	 * 14) 3D 管道示例 2 — 双螺旋 DNA 能量流光管道（M_RVD_PipeEnergy_Helix）：
+	 * 结合管壁 Fresnel 立体高光与双股沿轴向旋转缠绕的高能流光螺旋带。
+	 */
+	static bool BuildPipeHelixMaterial(const FString& AssetName)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = false;
+
+		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
+		UMaterialExpressionFresnel* FresnelNode = AddExpr<UMaterialExpressionFresnel>(Mat, -700, 320);
+		FresnelNode->Exponent = 2.6f;
+		FresnelNode->BaseReflectFraction = 0.08f;
+
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.05f, -700, -20);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.88f, -700, 70);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 0.80f, -700, 160);
+		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), 1.0f, -700, 250);
+
+		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -340, 120);
+		CustomNode->Description = TEXT("RVD_PipeDoubleHelixFlow");
+		CustomNode->OutputType = CMOT_Float2;
+		CustomNode->Inputs.Empty();
+		AddCustomInput(CustomNode, TEXT("UV"), TexCoord);
+		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
+		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
+		AddCustomInput(CustomNode, TEXT("ScaleUV"), ScaleUVParam);
+		AddCustomInput(CustomNode, TEXT("Fresnel"), FresnelNode);
+		CustomNode->Code = TEXT(
+			"float u = UV.x * 1.2 * max(ScaleUV, 0.1);\n"
+			"float v = UV.y;\n"
+			"float d = fwidth(u);\n"
+			"float w = 1.0 - smoothstep(0.16, 0.48, d);\n"
+			"float h1 = abs(frac(u + v - Time * AnimSpeed) - 0.5);\n"
+			"float h2 = abs(frac(u - v - Time * AnimSpeed * 0.85 + 0.5) - 0.5);\n"
+			"float strand1 = 1.0 - smoothstep(0.08, 0.18, h1);\n"
+			"float strand2 = (1.0 - smoothstep(0.08, 0.18, h2)) * 0.80;\n"
+			"float helix = lerp(0.35, saturate(strand1 + strand2), w);\n"
+			"float rim = saturate(Fresnel);\n"
+			"float lum = 0.72 + helix * 0.55 + rim * 0.42;\n"
+			"float alpha = saturate(0.30 + helix * 0.52 + rim * 0.48);\n"
+			"return float2(lum, alpha);\n"
+		);
+
+		UMaterialExpressionComponentMask* LumMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -100, 60);
+		LumMask->R = 1; LumMask->G = 0; LumMask->B = 0; LumMask->A = 0;
+		LumMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -100, 180);
+		AlphaMask->R = 0; AlphaMask->G = 1; AlphaMask->B = 0; AlphaMask->A = 0;
+		AlphaMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionMultiply* MulVertCol = AddExpr<UMaterialExpressionMultiply>(Mat, -360, -240);
+		MulVertCol->A.Connect(0, ColorParam);
+		MulVertCol->B.Connect(0, VertColor);
+
+		UMaterialExpressionMultiply* MulStrength = AddExpr<UMaterialExpressionMultiply>(Mat, -140, -180);
+		MulStrength->A.Connect(0, MulVertCol);
+		MulStrength->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -80);
+		RawEmissive->A.Connect(0, MulStrength);
+		RawEmissive->B.Connect(0, LumMask);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, RawEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
+
+	/**
+	 * 15) 区域填充示例 2 — 极坐标同心距圈 + 旋转雷达扫描面（M_RVD_PolygonZone_RadarSweep）：
+	 * 配合圆形/椭圆区域的归一化中心 UV (0.5, 0.5)，呈现旋转雷达扫描扇面 + 同心距离刻度圈 + 十字方位准星。
+	 */
+	static bool BuildZoneRadarSweepMaterial(const FString& AssetName)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
+
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.05f, -700, -20);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.72f, -700, 70);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 0.45f, -700, 160);
+		UMaterialExpressionScalarParameter* GridDensityParam = AddScalarParam(Mat, TEXT("GridDensity"), 4.0f, -700, 250);
+
+		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
+		CustomNode->Description = TEXT("RVD_ZoneRadarSweepPolar");
+		CustomNode->OutputType = CMOT_Float2;
+		CustomNode->Inputs.Empty();
+		AddCustomInput(CustomNode, TEXT("UV"), TexCoord);
+		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
+		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
+		AddCustomInput(CustomNode, TEXT("GridDensity"), GridDensityParam);
+		CustomNode->Code = TEXT(
+			"float2 p = (UV - 0.5) * 2.0;\n"
+			"float r = length(p);\n"
+			"float diskMask = 1.0 - smoothstep(0.985, 1.02, r);\n"
+			"float ringCount = clamp(GridDensity, 1.0, 12.0);\n"
+			"float rScaled = r * ringCount;\n"
+			"float rDeriv = fwidth(rScaled);\n"
+			"float ringDetail = 1.0 - smoothstep(0.14, 0.44, rDeriv);\n"
+			"float rings = (1.0 - smoothstep(0.03, 0.09, abs(frac(rScaled) - 0.5))) * ringDetail;\n"
+			"float outerRim = 1.0 - smoothstep(0.015, 0.055, abs(r - 0.96));\n"
+			"float crossAxis = (1.0 - smoothstep(0.008, 0.025, min(abs(p.x), abs(p.y)))) * 0.45 * ringDetail;\n"
+			"float angle = atan2(p.y, p.x);\n"
+			"float sweepAngle = frac((angle / 6.2831853) - Time * AnimSpeed);\n"
+			"float sweepTail = pow(saturate(1.0 - sweepAngle), 3.6) * step(0.001, abs(AnimSpeed));\n"
+			"float sweepLead = (1.0 - smoothstep(0.0, 0.025, sweepAngle)) * step(0.001, abs(AnimSpeed));\n"
+			"float alpha = saturate((0.18 + rings * 0.36 + crossAxis * 0.30 + sweepTail * 0.55 + sweepLead * 0.65 + outerRim * 0.72) * diskMask);\n"
+			"float lum = 0.75 + rings * 0.35 + sweepTail * 0.40 + sweepLead * 0.65 + outerRim * 0.50;\n"
+			"return float2(lum, alpha);\n"
+		);
+
+		UMaterialExpressionComponentMask* LumMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -100, 60);
+		LumMask->R = 1; LumMask->G = 0; LumMask->B = 0; LumMask->A = 0;
+		LumMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -100, 180);
+		AlphaMask->R = 0; AlphaMask->G = 1; AlphaMask->B = 0; AlphaMask->A = 0;
+		AlphaMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionMultiply* MulVertCol = AddExpr<UMaterialExpressionMultiply>(Mat, -360, -240);
+		MulVertCol->A.Connect(0, ColorParam);
+		MulVertCol->B.Connect(0, VertColor);
+
+		UMaterialExpressionMultiply* MulStrength = AddExpr<UMaterialExpressionMultiply>(Mat, -140, -180);
+		MulStrength->A.Connect(0, MulVertCol);
+		MulStrength->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -80);
+		RawEmissive->A.Connect(0, MulStrength);
+		RawEmissive->B.Connect(0, LumMask);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, RawEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
+
+	/**
+	 * 16) 顶点竖向全息光束材质（M_RVD_VertexBeam，参考 PathTracer 节点光柱）：
+	 * 反向 Fresnel 中心亮、两侧轮廓羽化（消除硬圆柱边缘感呈现真实体积光束）+ 自下而上渐变消散 + 上升流光能量环 + 底部接地锚点亮环。
+	 */
+	static bool BuildVertexBeamMaterial(const FString& AssetName)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
+		UMaterialExpressionFresnel* FresnelNode = AddExpr<UMaterialExpressionFresnel>(Mat, -700, 320);
+		FresnelNode->Exponent = 1.65f;
+		FresnelNode->BaseReflectFraction = 0.02f;
+
+		UMaterialExpressionVectorParameter* ColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -180);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), 1.35f, -700, -20);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), 0.82f, -700, 70);
+		UMaterialExpressionScalarParameter* GradientPowerParam = AddScalarParam(Mat, TEXT("GradientPower"), 1.75f, -700, 160);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), 0.75f, -700, 250);
+
+		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -340, 120);
+		CustomNode->Description = TEXT("RVD_VertexVolumetricHoloBeam");
+		CustomNode->OutputType = CMOT_Float4;
+		CustomNode->Inputs.Empty();
+		AddCustomInput(CustomNode, TEXT("UV"), TexCoord);
+		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
+		AddCustomInput(CustomNode, TEXT("GradientPower"), GradientPowerParam);
+		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
+		AddCustomInput(CustomNode, TEXT("Fresnel"), FresnelNode);
+		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
+		AddCustomInput(CustomNode, TEXT("TintColor"), ColorParam);
+		CustomNode->Code = TEXT(
+			"float h = saturate(UV.y);\n"
+			"float coreMask = pow(saturate(1.0 - saturate(Fresnel)), 1.35);\n"
+			"float vFade = pow(max(1.0 - h, 0.001), clamp(GradientPower, 0.3, 6.0));\n"
+			"float baseFlare = (1.0 - smoothstep(0.0, 0.10, h)) * 0.85;\n"
+			"float topClip = 1.0 - smoothstep(0.92, 1.0, h);\n"
+			"float activeAnim = step(0.001, abs(AnimSpeed));\n"
+			"float p1 = frac(h * 1.5 - Time * AnimSpeed);\n"
+			"float ringPulse = smoothstep(0.0, 0.10, p1) * (1.0 - smoothstep(0.10, 0.32, p1)) * activeAnim;\n"
+			"float3 col = BaseColor.rgb * TintColor.rgb;\n"
+			"float3 hotCore = lerp(col, float3(0.92, 0.99, 1.0), saturate(coreMask * 0.62 + baseFlare * 0.55 + ringPulse * 0.35));\n"
+			"float alpha = saturate((coreMask * (vFade * 0.78 + ringPulse * vFade * 0.45) + baseFlare * coreMask * 0.55) * topClip);\n"
+			"return float4(hotCore, alpha);\n"
+		);
+
+		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -100, 40);
+		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
+		RGBMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -100, 180);
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
+		AlphaMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 100, -40);
+		RawEmissive->A.Connect(0, RGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, RawEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
+
+	/**
+	 * 自动生成并保存关键字索引材质预设 DataTable：/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets
+	 * 涵盖全部 16 套内置材质与精选参数组合（共 20 行），支持中英文关键字检索一键换肤。
+	 */
+	static bool BuildMaterialPresetsDataTable()
+	{
+		const FString PackagePath = TEXT("/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets");
+		UPackage* Pkg = CreatePackage(*PackagePath);
+		if (!Pkg)
+		{
+			return false;
+		}
+		Pkg->FullyLoad();
+
+		UDataTable* Table = FindObject<UDataTable>(Pkg, TEXT("DT_RVD_MaterialPresets"));
+		if (!Table)
+		{
+			Table = NewObject<UDataTable>(Pkg, FName(TEXT("DT_RVD_MaterialPresets")), RF_Public | RF_Standalone);
+		}
+		Table->RowStruct = FRVDMaterialPresetRow::StaticStruct();
+		Table->EmptyTable();
+
+		auto AddPreset = [Table](
+			const TCHAR* Key,
+			const TCHAR* NameCN,
+			const ERVDMaterialCategory Category,
+			const TCHAR* Keywords,
+			const TCHAR* Desc,
+			const TCHAR* MatObjectPath,
+			const FLinearColor& Color,
+			const float Emissive,
+			const float Opacity,
+			const float AnimSpeed,
+			const float PatternScale = 1.0f,
+			const ERVDRibbonPatternMode RibbonPattern = ERVDRibbonPatternMode::FlowChevron)
+		{
+			FRVDMaterialPresetRow Row;
+			Row.PresetKey = FName(Key);
+			Row.DisplayName = FText::FromString(NameCN);
+			Row.Category = Category;
+			Row.Keywords = Keywords;
+			Row.Description = Desc;
+			Row.Material = TSoftObjectPtr<UMaterialInterface>(FSoftObjectPath(MatObjectPath));
+			Row.RecommendedColor = Color;
+			Row.RecommendedEmissiveStrength = Emissive;
+			Row.RecommendedOpacity = Opacity;
+			Row.RecommendedAnimSpeed = AnimSpeed;
+			Row.RecommendedPatternScale = PatternScale;
+			Row.RecommendedRibbonPattern = RibbonPattern;
+			Table->AddRow(FName(Key), Row);
+		};
+
+		// ---- 条带类 (6) ----
+		AddPreset(TEXT("Ribbon_FlowChevron"), TEXT("科技蓝流光箭头带"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,流光,箭头,导航,路径,OD,ribbon,flow,chevron,blue"),
+			TEXT("能量守恒正向 >>> 流光箭头带，自带远景防频闪滤波，适合常规导航轨迹与 OD 流向"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
+			FLinearColor(0.12f, 0.62f, 0.98f, 1.0f), 0.92f, 0.80f, 0.65f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_DashedGuide"), TEXT("虚线导引路径带"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,虚线,引导,规划,dashed,guide,route"),
+			TEXT("清晰矩形虚线段，适合规划预览线、辅助引导线与临时轨迹"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
+			FLinearColor(0.12f, 0.82f, 0.60f, 1.0f), 0.92f, 0.82f, 0.50f, 1.0f, ERVDRibbonPatternMode::Dashed);
+
+		AddPreset(TEXT("Ribbon_DottedPath"), TEXT("圆点轨迹点线带"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,圆点,点线,虚点,dotted,dots,walk"),
+			TEXT("圆点/胶囊式虚点轨迹带，适合步行/轻量化节点轨迹展示"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
+			FLinearColor(0.96f, 0.68f, 0.16f, 1.0f), 0.92f, 0.84f, 0.55f, 1.0f, ERVDRibbonPatternMode::Dotted);
+
+		AddPreset(TEXT("Ribbon_ThroughWallXRay"), TEXT("透视穿墙流光路径"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,穿墙,透视,高亮,throughwall,xray,overlay"),
+			TEXT("关闭深度测试的透视穿墙流光带，可穿透建筑/车辆持续可见"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall"),
+			FLinearColor(0.18f, 0.78f, 1.0f, 1.0f), 0.95f, 0.74f, 0.70f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_LaserPulse"), TEXT("激光双轨核心流光带"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,激光,双轨,脉冲,科幻,光束,laser,pulse,rail,cyber"),
+			TEXT("中央高能激光核心 + 双侧护轨线 + 脉冲粒子滑行，适合主干高速通道与重点路线"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_LaserPulse.M_RVD_RibbonFlow_LaserPulse"),
+			FLinearColor(0.14f, 0.84f, 1.0f, 1.0f), 1.02f, 0.88f, 0.85f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_WarningChevron"), TEXT("高警示双尖头警戒带"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,警示,警告,危险,管制,红橙,warning,alert,hazard,chevron"),
+			TEXT("高对比度双层警戒 V 字箭头 + 双侧醒目实边，适合禁行预警、拥堵与应急路线"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_WarningChevron.M_RVD_RibbonFlow_WarningChevron"),
+			FLinearColor(0.98f, 0.44f, 0.14f, 1.0f), 0.96f, 0.88f, 0.65f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		// ---- 3D 管道类 (2) ----
+		AddPreset(TEXT("Pipe_EnergyPulse"), TEXT("立体能量脉冲3D管道"), ERVDMaterialCategory::Pipe,
+			TEXT("管道,3D,能量,脉冲,管线,pipe,tube,energy,pulse"),
+			TEXT("Fresnel 立体边缘光 + 沿管轴向流动脉冲环，适合空中飞线与立体管网"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy"),
+			FLinearColor(0.08f, 0.78f, 0.62f, 1.0f), 1.05f, 0.88f, 0.85f, 1.0f);
+
+		AddPreset(TEXT("Pipe_DoubleHelix"), TEXT("双螺旋DNA能量管道"), ERVDMaterialCategory::Pipe,
+			TEXT("管道,螺旋,DNA,双螺旋,能量管,pipe,helix,spiral,cyber"),
+			TEXT("双股反相缠绕旋转流光螺旋带，立体科技感更强"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy_Helix.M_RVD_PipeEnergy_Helix"),
+			FLinearColor(0.24f, 0.72f, 1.0f, 1.0f), 1.05f, 0.88f, 0.80f, 1.0f);
+
+		// ---- 区域填充类 (3) ----
+		AddPreset(TEXT("Zone_TechGrid"), TEXT("洁净科技细网格区域"), ERVDMaterialCategory::ZoneFill,
+			TEXT("区域,多边形,网格,底面,平面,zone,grid,tech,clean"),
+			TEXT("半透抗锯齿科技细网格填充面，洁净通透不遮挡底层道路与标线"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone"),
+			FLinearColor(0.16f, 0.56f, 0.96f, 0.52f), 1.05f, 0.55f, 0.0f, 1.0f);
+
+		AddPreset(TEXT("Zone_RadarSweep"), TEXT("极坐标旋转雷达扫描区"), ERVDMaterialCategory::ZoneFill,
+			TEXT("区域,圆形,椭圆,雷达,扫描,警戒,侦测,radar,sweep,circle,scan"),
+			TEXT("同心距离刻度圈 + 十字方位准星 + 旋转雷达扫描扇面，圆形/椭圆区域绝配"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone_RadarSweep.M_RVD_PolygonZone_RadarSweep"),
+			FLinearColor(0.10f, 0.84f, 0.68f, 0.62f), 1.05f, 0.72f, 0.45f, 1.3f);
+
+		AddPreset(TEXT("Zone_AlertRadar"), TEXT("红色警戒雷达覆盖区"), ERVDMaterialCategory::ZoneFill,
+			TEXT("区域,圆形,雷达,红圈,危险,禁飞,alert,danger,red,radar"),
+			TEXT("红橙色警戒雷达扫描区，适合事故波及范围、禁入圈与高危提示"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone_RadarSweep.M_RVD_PolygonZone_RadarSweep"),
+			FLinearColor(0.96f, 0.28f, 0.22f, 0.64f), 1.05f, 0.74f, 0.60f, 1.3f);
+
+		// ---- 3D 围墙 / 光幕类 (7) ----
+		AddPreset(TEXT("Wall_HologramScan"), TEXT("全息渐变扫描幕墙"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,光幕,全息,扫描,渐变,边界,wall,hologram,scan,border"),
+			TEXT("底部高亮接地线 + 自下而上柔和渐变 + 上升扫描光带 + 细刻度线"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall.M_RVD_PolygonWall"),
+			FLinearColor(0.18f, 0.72f, 1.0f, 0.82f), 1.02f, 0.80f, 0.55f, 1.0f);
+
+		AddPreset(TEXT("Wall_HexShield"), TEXT("蜂窝六边形能量护盾墙"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,蜂窝,六边形,护盾,能量盾,电子围栏,wall,hex,shield,fence"),
+			TEXT("纯解析六边形蜂窝晶格 + 行进能量脉冲波，参考 MapBorderCollection 科幻护盾边界"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HexShield.M_RVD_PolygonWall_HexShield"),
+			FLinearColor(0.14f, 0.78f, 1.0f, 0.84f), 1.04f, 0.84f, 0.55f, 1.0f);
+
+		AddPreset(TEXT("Wall_HazardStripe"), TEXT("45度斜向警示光幕墙"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,斜纹,警示,施工,警戒,封控,wall,hazard,stripe,warning,caution"),
+			TEXT("45° 滚动斜向警戒条纹 + 上下高光封边条，适合施工封控区与交通管制边界"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HazardStripe.M_RVD_PolygonWall_HazardStripe"),
+			FLinearColor(0.96f, 0.56f, 0.12f, 0.85f), 1.02f, 0.84f, 0.55f, 1.0f);
+
+		AddPreset(TEXT("Wall_RedAlertHazard"), TEXT("红色禁入斜纹警戒墙"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,红线,禁入,危险,斜纹,报警,wall,red,danger,ban,hazard"),
+			TEXT("红色高警示斜向滚动警戒光幕，强视觉隔离禁入区"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_HazardStripe.M_RVD_PolygonWall_HazardStripe"),
+			FLinearColor(0.96f, 0.22f, 0.20f, 0.86f), 1.04f, 0.85f, 0.72f, 1.2f);
+
+		AddPreset(TEXT("Wall_CrossGrid"), TEXT("双层视差科技网格墙"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,网格,双层,视差,十字,科技,wall,grid,cross,matrix,cyber"),
+			TEXT("参考 MapBorder M_Border_Anim_B/C：细正交微网格 + 反向交错宽光束与十字节点"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CrossGrid.M_RVD_PolygonWall_CrossGrid"),
+			FLinearColor(0.12f, 0.88f, 0.68f, 0.82f), 1.04f, 0.82f, 0.55f, 1.0f);
+
+		AddPreset(TEXT("Wall_FogDotMatrix"), TEXT("柔雾波点边界幕墙"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,柔雾,雾感,波点,点阵,洁净,都市,wall,fog,dots,clean,soft"),
+			TEXT("参考 MapBorder M_Border_Fog + Dots：柔和大气渐变光雾幕 + 规整科技点阵微光"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix.M_RVD_PolygonWall_FogDotMatrix"),
+			FLinearColor(0.45f, 0.78f, 1.0f, 0.80f), 0.96f, 0.78f, 0.45f, 1.0f);
+
+		AddPreset(TEXT("Wall_EnergyCurtain"), TEXT("垂直能量光柱幕帘墙"), ERVDMaterialCategory::Wall,
+			TEXT("围墙,光柱,幕帘,光雨,垂直,流光,wall,curtain,beam,rain,vertical"),
+			TEXT("高密度纵向错频上升流光幕帘 + 接地强光带，强层次边界光幕"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain"),
+			FLinearColor(0.16f, 0.84f, 0.96f, 0.84f), 1.06f, 0.84f, 0.65f, 1.0f);
+
+		// ---- 顶点光束 & POI 类 (2) ----
+		AddPreset(TEXT("Beam_HoloPillar"), TEXT("体积感全息顶点光束"), ERVDMaterialCategory::VertexBeam,
+			TEXT("光束,光柱,顶点,拐点,信标,标记,beam,pillar,vertex,corner,beacon"),
+			TEXT("参考 PathTracer 节点光柱：Fresnel 边缘羽化体积光感 + 垂直渐隐 + 上升流光能量环"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_VertexBeam.M_RVD_VertexBeam"),
+			FLinearColor(0.32f, 0.88f, 1.0f, 1.0f), 1.35f, 0.82f, 0.75f, 1.0f);
+
+		AddPreset(TEXT("POI_RadarPulse"), TEXT("POI地面脉冲雷达圆环"), ERVDMaterialCategory::POI,
+			TEXT("POI,点位,锚点,脉冲,波纹,雷达,poi,pulse,ring,wave,marker"),
+			TEXT("SDF 极坐标中心实点 + 固定内圈 + 双波周期扩散雷达圆环"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing"),
+			FLinearColor(0.96f, 0.58f, 0.14f, 1.0f), 1.45f, 0.92f, 0.65f, 1.0f);
+
+		Table->MarkPackageDirty();
+		FAssetRegistryModule::AssetCreated(Table);
+
+		const FString PackageFileName = FPackageName::LongPackageNameToFilename(PackagePath, FPackageName::GetAssetPackageExtension());
+		IFileManager::Get().MakeDirectory(*FPaths::GetPath(PackageFileName), true);
+
+		FSavePackageArgs SaveArgs;
+		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
+		SaveArgs.SaveFlags = SAVE_NoError;
+		const bool bSaved = UPackage::SavePackage(Pkg, Table, *PackageFileName, SaveArgs);
+		UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] %s -> %s (%s, %d rows)"),
+			*PackagePath, *PackageFileName, bSaved ? TEXT("SAVED") : TEXT("FAILED"), Table->GetRowNames().Num());
+		return bSaved;
+	}
 }
 
 URVDMaterialAssetsBuilderCommandlet::URVDMaterialAssetsBuilderCommandlet()
@@ -740,7 +1338,7 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 {
 	using namespace RVDMatBuilderInternal;
 
-	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 开始构建 RuntimeVectorDrawing 插件内置 10 套材质资产..."));
+	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 开始构建 RuntimeVectorDrawing 插件内置 16 套材质资产与关键字预设 DataTable..."));
 
 	int32 SavedCount = 0;
 	auto RunStep = [&SavedCount](const bool bOk) -> bool
@@ -755,14 +1353,21 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 	bool bAllOk = true;
 	bAllOk &= RunStep(BuildRibbonFlowMaterial(TEXT("M_RVD_RibbonFlow"), false));
 	bAllOk &= RunStep(BuildRibbonFlowMaterial(TEXT("M_RVD_RibbonFlow_ThroughWall"), true));
+	bAllOk &= RunStep(BuildRibbonLaserPulseMaterial(TEXT("M_RVD_RibbonFlow_LaserPulse")));
+	bAllOk &= RunStep(BuildRibbonWarningChevronMaterial(TEXT("M_RVD_RibbonFlow_WarningChevron")));
 	bAllOk &= RunStep(BuildPipeEnergyMaterial(TEXT("M_RVD_PipeEnergy")));
+	bAllOk &= RunStep(BuildPipeHelixMaterial(TEXT("M_RVD_PipeEnergy_Helix")));
 	bAllOk &= RunStep(BuildPolygonZoneMaterial(TEXT("M_RVD_PolygonZone")));
+	bAllOk &= RunStep(BuildZoneRadarSweepMaterial(TEXT("M_RVD_PolygonZone_RadarSweep")));
 	bAllOk &= RunStep(BuildPolygonWallMaterial(TEXT("M_RVD_PolygonWall")));
 	bAllOk &= RunStep(BuildPolygonWallHexShieldMaterial(TEXT("M_RVD_PolygonWall_HexShield")));
 	bAllOk &= RunStep(BuildPolygonWallHazardStripeMaterial(TEXT("M_RVD_PolygonWall_HazardStripe")));
 	bAllOk &= RunStep(BuildPolygonWallCrossGridMaterial(TEXT("M_RVD_PolygonWall_CrossGrid")));
 	bAllOk &= RunStep(BuildPolygonWallFogDotMatrixMaterial(TEXT("M_RVD_PolygonWall_FogDotMatrix")));
+	bAllOk &= RunStep(BuildPolygonWallEnergyCurtainMaterial(TEXT("M_RVD_PolygonWall_EnergyCurtain")));
+	bAllOk &= RunStep(BuildVertexBeamMaterial(TEXT("M_RVD_VertexBeam")));
 	bAllOk &= RunStep(BuildPOIPulseRingMaterial(TEXT("M_RVD_POIPulseRing")));
+	bAllOk &= BuildMaterialPresetsDataTable();
 
 	if (OutSavedCount)
 	{
@@ -771,11 +1376,11 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 
 	if (!bAllOk)
 	{
-		UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 部分内置材质构建失败（成功 %d/10）！"), SavedCount);
+		UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 部分内置材质或预设表构建失败（材质成功 %d/16）！"), SavedCount);
 		return false;
 	}
 
-	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 全部 %d 套内置材质资产已成功生成到 /RuntimeVectorDrawing/Materials/"), SavedCount);
+	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 全部 %d 套内置材质资产与 DT_RVD_MaterialPresets 已成功生成！"), SavedCount);
 	return true;
 }
 

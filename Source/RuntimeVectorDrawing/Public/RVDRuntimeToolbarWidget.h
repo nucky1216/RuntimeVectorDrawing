@@ -44,6 +44,9 @@ private:
 	UFUNCTION() void HandleClickModeRibbon();
 	UFUNCTION() void HandleClickModePipe();
 	UFUNCTION() void HandleClickModePolygon();
+	UFUNCTION() void HandleClickModeCircle();
+	UFUNCTION() void HandleClickToggleVertexBeams();
+	UFUNCTION() void HandleClickToggleCircleEllipseShape();
 	UFUNCTION() void HandleClickSizeMinus();
 	UFUNCTION() void HandleClickSizePlus();
 	UFUNCTION() void HandleClickToggleThroughWall();
@@ -77,10 +80,13 @@ private:
 	TWeakObjectPtr<UButton> BtnModeRibbon;
 	TWeakObjectPtr<UButton> BtnModePipe;
 	TWeakObjectPtr<UButton> BtnModePolygon;
+	TWeakObjectPtr<UButton> BtnModeCircle;
+	TWeakObjectPtr<UButton> BtnVertexBeams;
 	TWeakObjectPtr<UButton> BtnThroughWall;
 	TWeakObjectPtr<UHorizontalBox> SubStyleRow;
 	TWeakObjectPtr<UButton> BtnRibbonPattern;
 	TWeakObjectPtr<UButton> BtnRibbonFillet;
+	TWeakObjectPtr<UButton> BtnCircleShapeToggle;
 	TWeakObjectPtr<UButton> BtnWallMinus;
 	TWeakObjectPtr<UTextBlock> WallHeightValueText;
 	TWeakObjectPtr<UButton> BtnWallPlus;

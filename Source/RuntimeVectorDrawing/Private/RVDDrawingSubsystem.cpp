@@ -349,6 +349,18 @@ bool URVDDrawingSubsystem::AddDrawPoint(const FVector& WorldLocation)
 	PendingPoints.Add(WorldLocation);
 	CurrentHoverPoint = WorldLocation;
 	bHasHoverPoint = true;
+
+	// 圆形/椭圆快捷自动提交：正圆模式落第 2 点（半径点）立即成圆；椭圆模式落第 3 点（短轴点）立即成椭圆
+	if (ActiveDrawMode == ERVDDrawToolMode::CircleEllipse)
+	{
+		const int32 AutoCommitPts = ActiveCircleStyle.bUniformCircle ? 2 : 3;
+		if (PendingPoints.Num() >= AutoCommitPts)
+		{
+			FGuid CreatedId;
+			return CommitCurrentDrawing(CreatedId);
+		}
+	}
+
 	RefreshLivePreviewVisuals();
 	return true;
 }
@@ -401,6 +413,30 @@ bool URVDDrawingSubsystem::CommitCurrentDrawing(FGuid& OutCreatedItemId)
 	case ERVDDrawToolMode::Polygon:
 		OutCreatedItemId = SpawnPolygon(PendingPoints, ActivePolygonStyle);
 		break;
+	case ERVDDrawToolMode::CircleEllipse:
+	{
+		FRVDCircleStyle BuiltStyle = ActiveCircleStyle;
+		const FVector Center = PendingPoints[0];
+		const FVector2D DeltaA(PendingPoints[1].X - Center.X, PendingPoints[1].Y - Center.Y);
+		BuiltStyle.RadiusXCm = FMath::Max(20.0f, static_cast<float>(DeltaA.Size()));
+		if (!BuiltStyle.bUniformCircle)
+		{
+			BuiltStyle.EllipseYawDeg = FMath::RadiansToDegrees(FMath::Atan2(DeltaA.Y, DeltaA.X));
+			if (PendingPoints.Num() >= 3)
+			{
+				const FVector2D DirX = DeltaA.GetSafeNormal();
+				const FVector2D DirY(-DirX.Y, DirX.X);
+				const FVector2D DeltaB(PendingPoints[2].X - Center.X, PendingPoints[2].Y - Center.Y);
+				BuiltStyle.RadiusYCm = FMath::Max(20.0f, FMath::Abs(static_cast<float>(FVector2D::DotProduct(DeltaB, DirY))));
+			}
+			else
+			{
+				BuiltStyle.RadiusYCm = FMath::Max(20.0f, BuiltStyle.RadiusXCm * 0.60f);
+			}
+		}
+		OutCreatedItemId = SpawnCircleEllipse(Center, BuiltStyle);
+		break;
+	}
 	default:
 		break;
 	}
@@ -523,6 +559,24 @@ void URVDDrawingSubsystem::SetActivePolygonStyle(const FRVDPolygonStyle& InStyle
 	}
 }
 
+void URVDDrawingSubsystem::SetActiveCircleStyle(const FRVDCircleStyle& InStyle)
+{
+	ActiveCircleStyle = InStyle;
+	if (ActiveDrawMode == ERVDDrawToolMode::CircleEllipse)
+	{
+		RefreshLivePreviewVisuals();
+	}
+}
+
+void URVDDrawingSubsystem::SetActiveVertexBeamStyle(const FRVDVertexBeamStyle& InStyle)
+{
+	ActiveVertexBeamStyle = InStyle;
+	if (ActiveDrawMode != ERVDDrawToolMode::None && ActiveDrawMode != ERVDDrawToolMode::POI)
+	{
+		RefreshLivePreviewVisuals();
+	}
+}
+
 void URVDDrawingSubsystem::SetActivePOIStyle(const FRVDPOIStyle& InStyle)
 {
 	ActivePOIStyle = InStyle;
@@ -595,6 +649,7 @@ FGuid URVDDrawingSubsystem::SpawnRibbon(const TArray<FVector>& WorldPoints, cons
 	ShapeActor->ItemId = NewId;
 	ShapeActor->bAutoRebuildInConstruction = false;
 	ShapeActor->RibbonStyle = Style;
+	ShapeActor->VertexBeamStyle = ActiveVertexBeamStyle;
 	if (!ShapeActor->SetWorldPointsAndRebuild(WorldPoints, ERVDPrimitiveType::Ribbon, bSmoothSpline))
 	{
 		ShapeActor->Destroy();
@@ -637,6 +692,7 @@ FGuid URVDDrawingSubsystem::SpawnPipe(const TArray<FVector>& WorldPoints, const 
 	ShapeActor->ItemId = NewId;
 	ShapeActor->bAutoRebuildInConstruction = false;
 	ShapeActor->PipeStyle = Style;
+	ShapeActor->VertexBeamStyle = ActiveVertexBeamStyle;
 	if (!ShapeActor->SetWorldPointsAndRebuild(WorldPoints, ERVDPrimitiveType::Pipe, bSmoothSpline))
 	{
 		ShapeActor->Destroy();
@@ -678,6 +734,7 @@ FGuid URVDDrawingSubsystem::SpawnPolygon(const TArray<FVector>& WorldBoundaryPoi
 	ShapeActor->ItemId = NewId;
 	ShapeActor->bAutoRebuildInConstruction = false;
 	ShapeActor->PolygonStyle = Style;
+	ShapeActor->VertexBeamStyle = ActiveVertexBeamStyle;
 	if (!ShapeActor->SetWorldPointsAndRebuild(WorldBoundaryPoints, ERVDPrimitiveType::Polygon, false))
 	{
 		ShapeActor->Destroy();
@@ -696,6 +753,102 @@ FGuid URVDDrawingSubsystem::SpawnPolygon(const TArray<FVector>& WorldBoundaryPoi
 	DrawnItems.Add(NewId, Record);
 	OnItemCreated.Broadcast(Record);
 	return NewId;
+}
+
+FGuid URVDDrawingSubsystem::SpawnCircleEllipse(const FVector& WorldCenter, const FRVDCircleStyle& Style)
+{
+	UWorld* World = GetWorld();
+	if (!World)
+	{
+		return FGuid();
+	}
+
+	FActorSpawnParameters SpawnParams;
+	SpawnParams.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ARVDVectorShapeActor* ShapeActor = World->SpawnActor<ARVDVectorShapeActor>(ARVDVectorShapeActor::StaticClass(), FTransform(WorldCenter), SpawnParams);
+	if (!IsValid(ShapeActor))
+	{
+		return FGuid();
+	}
+
+	const FGuid NewId = FGuid::NewGuid();
+	++RunningSerialCounter;
+
+	ShapeActor->ItemId = NewId;
+	ShapeActor->bAutoRebuildInConstruction = false;
+	ShapeActor->VertexBeamStyle = ActiveVertexBeamStyle;
+	if (!ShapeActor->SetCircleCenterAndRebuild(WorldCenter, Style))
+	{
+		ShapeActor->Destroy();
+		return FGuid();
+	}
+
+	FRVDDrawnItemRecord Record;
+	Record.ItemId = NewId;
+	Record.PrimitiveType = ERVDPrimitiveType::CircleEllipse;
+	Record.DisplayName = FText::FromString(FString::Printf(TEXT("%s #%d"), Style.bUniformCircle ? TEXT("圆形区域") : TEXT("椭圆区域"), RunningSerialCounter));
+	Record.WorldPoints = { WorldCenter };
+	Record.LengthOrPerimeterCm = IsValid(ShapeActor->VectorMeshComp) ? ShapeActor->VectorMeshComp->GetLastBuiltLengthOrPerimeterCm() : 0.0f;
+	Record.AreaSquareMeters = IsValid(ShapeActor->VectorMeshComp) ? ShapeActor->VectorMeshComp->GetLastBuiltAreaSquareMeters() : 0.0f;
+	Record.SpawnedActor = ShapeActor;
+
+	DrawnItems.Add(NewId, Record);
+	OnItemCreated.Broadcast(Record);
+	return NewId;
+}
+
+AActor* URVDDrawingSubsystem::FindDrawnItemActor(const FGuid ItemId) const
+{
+	if (const FRVDDrawnItemRecord* Rec = DrawnItems.Find(ItemId))
+	{
+		return Rec->SpawnedActor.Get();
+	}
+	return nullptr;
+}
+
+bool URVDDrawingSubsystem::GetDrawnItemRecord(const FGuid ItemId, FRVDDrawnItemRecord& OutRecord) const
+{
+	if (const FRVDDrawnItemRecord* Rec = DrawnItems.Find(ItemId))
+	{
+		OutRecord = *Rec;
+		return true;
+	}
+	return false;
+}
+
+bool URVDDrawingSubsystem::RefreshDrawnItemRecordFromActor(const FGuid ItemId)
+{
+	FRVDDrawnItemRecord* Rec = DrawnItems.Find(ItemId);
+	if (!Rec)
+	{
+		return false;
+	}
+	if (ARVDVectorShapeActor* ShapeActor = Cast<ARVDVectorShapeActor>(Rec->SpawnedActor.Get()))
+	{
+		Rec->PrimitiveType = ShapeActor->ShapeType;
+		if (ShapeActor->ShapeType == ERVDPrimitiveType::CircleEllipse)
+		{
+			Rec->WorldPoints = { ShapeActor->GetActorLocation() };
+		}
+		else
+		{
+			ShapeActor->GetWorldControlPoints(Rec->WorldPoints);
+		}
+		if (IsValid(ShapeActor->VectorMeshComp))
+		{
+			Rec->LengthOrPerimeterCm = ShapeActor->VectorMeshComp->GetLastBuiltLengthOrPerimeterCm();
+			Rec->AreaSquareMeters = ShapeActor->VectorMeshComp->GetLastBuiltAreaSquareMeters();
+		}
+		return true;
+	}
+	if (ARVDPOIActor* POIActor = Cast<ARVDPOIActor>(Rec->SpawnedActor.Get()))
+	{
+		Rec->PrimitiveType = ERVDPrimitiveType::POI;
+		Rec->DisplayName = POIActor->POIStyle.Title;
+		Rec->WorldPoints = { POIActor->GetActorLocation() };
+		return true;
+	}
+	return false;
 }
 
 bool URVDDrawingSubsystem::RemoveDrawnItem(const FGuid ItemId)
@@ -1072,6 +1225,7 @@ void URVDDrawingSubsystem::RefreshLivePreviewVisuals()
 
 	PreviewActor->SetActorLocation(PreviewPoints[0]);
 	PreviewActor->SetActorHiddenInGame(false);
+	PreviewActor->VertexBeamStyle = ActiveVertexBeamStyle;
 
 	float PreviewLenCm = 0.0f;
 	float PreviewAreaSqM = 0.0f;
@@ -1119,6 +1273,33 @@ void URVDDrawingSubsystem::RefreshLivePreviewVisuals()
 			{
 				PreviewLenCm = PreviewActor->VectorMeshComp->GetLastBuiltLengthOrPerimeterCm();
 			}
+		}
+	}
+	else if (ActiveDrawMode == ERVDDrawToolMode::CircleEllipse)
+	{
+		FRVDCircleStyle PreviewCircle = ActiveCircleStyle;
+		const FVector Center = PreviewPoints[0];
+		const FVector2D DeltaA(PreviewPoints[1].X - Center.X, PreviewPoints[1].Y - Center.Y);
+		PreviewCircle.RadiusXCm = FMath::Max(20.0f, static_cast<float>(DeltaA.Size()));
+		if (!PreviewCircle.bUniformCircle)
+		{
+			PreviewCircle.EllipseYawDeg = FMath::RadiansToDegrees(FMath::Atan2(DeltaA.Y, DeltaA.X));
+			if (PreviewPoints.Num() >= 3)
+			{
+				const FVector2D DirX = DeltaA.GetSafeNormal();
+				const FVector2D DirY(-DirX.Y, DirX.X);
+				const FVector2D DeltaB(PreviewPoints[2].X - Center.X, PreviewPoints[2].Y - Center.Y);
+				PreviewCircle.RadiusYCm = FMath::Max(20.0f, FMath::Abs(static_cast<float>(FVector2D::DotProduct(DeltaB, DirY))));
+			}
+			else
+			{
+				PreviewCircle.RadiusYCm = FMath::Max(20.0f, PreviewCircle.RadiusXCm * 0.60f);
+			}
+		}
+		if (PreviewActor->SetCircleCenterAndRebuild(Center, PreviewCircle) && IsValid(PreviewActor->VectorMeshComp))
+		{
+			PreviewLenCm = PreviewActor->VectorMeshComp->GetLastBuiltLengthOrPerimeterCm();
+			PreviewAreaSqM = PreviewActor->VectorMeshComp->GetLastBuiltAreaSquareMeters();
 		}
 	}
 

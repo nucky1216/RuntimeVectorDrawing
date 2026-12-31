@@ -44,9 +44,23 @@ namespace RVDPrimCompInternal
 			return ERVDBuiltInMaterialSlot::PolygonWallCrossGrid;
 		case ERVDPolygonWallStyle::FogDotMatrix:
 			return ERVDBuiltInMaterialSlot::PolygonWallFogDotMatrix;
+		case ERVDPolygonWallStyle::EnergyCurtain:
+			return ERVDBuiltInMaterialSlot::PolygonWallEnergyCurtain;
 		case ERVDPolygonWallStyle::HologramScan:
 		default:
 			return ERVDBuiltInMaterialSlot::PolygonWall;
+		}
+	}
+
+	static ERVDBuiltInMaterialSlot ResolveZoneFillMaterialSlot(const ERVDZoneFillStyle FillStyle)
+	{
+		switch (FillStyle)
+		{
+		case ERVDZoneFillStyle::RadarSweep:
+			return ERVDBuiltInMaterialSlot::PolygonZoneRadarSweep;
+		case ERVDZoneFillStyle::TechGrid:
+		default:
+			return ERVDBuiltInMaterialSlot::PolygonZone;
 		}
 	}
 
@@ -58,10 +72,18 @@ namespace RVDPrimCompInternal
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow");
 		case ERVDBuiltInMaterialSlot::RibbonFlowThroughWall:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall");
+		case ERVDBuiltInMaterialSlot::RibbonFlowLaserPulse:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_LaserPulse.M_RVD_RibbonFlow_LaserPulse");
+		case ERVDBuiltInMaterialSlot::RibbonFlowWarningChevron:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_WarningChevron.M_RVD_RibbonFlow_WarningChevron");
 		case ERVDBuiltInMaterialSlot::PipeEnergy:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy");
+		case ERVDBuiltInMaterialSlot::PipeEnergyHelix:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy_Helix.M_RVD_PipeEnergy_Helix");
 		case ERVDBuiltInMaterialSlot::PolygonZone:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone");
+		case ERVDBuiltInMaterialSlot::PolygonZoneRadarSweep:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone_RadarSweep.M_RVD_PolygonZone_RadarSweep");
 		case ERVDBuiltInMaterialSlot::PolygonWall:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall.M_RVD_PolygonWall");
 		case ERVDBuiltInMaterialSlot::PolygonWallHexShield:
@@ -72,6 +94,10 @@ namespace RVDPrimCompInternal
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_CrossGrid.M_RVD_PolygonWall_CrossGrid");
 		case ERVDBuiltInMaterialSlot::PolygonWallFogDotMatrix:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_FogDotMatrix.M_RVD_PolygonWall_FogDotMatrix");
+		case ERVDBuiltInMaterialSlot::PolygonWallEnergyCurtain:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonWall_EnergyCurtain.M_RVD_PolygonWall_EnergyCurtain");
+		case ERVDBuiltInMaterialSlot::VertexBeam:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_VertexBeam.M_RVD_VertexBeam");
 		case ERVDBuiltInMaterialSlot::POIPulseRing:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_POIPulseRing.M_RVD_POIPulseRing");
 		default:
@@ -608,7 +634,8 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 	LastLengthOrPerimeterCm = static_cast<float>(FillData.PerimeterOrLengthCm);
 	LastAreaSquareMeters = static_cast<float>(FillData.ExpectedNetAreaCm2 * 0.0001);
 
-	UMaterialInterface* FillMat = ResolveMaterialForSlot(Style.FillMaterial, ERVDBuiltInMaterialSlot::PolygonZone);
+	const ERVDBuiltInMaterialSlot FillSlot = RVDPrimCompInternal::ResolveZoneFillMaterialSlot(Style.FillStyle);
+	UMaterialInterface* FillMat = ResolveMaterialForSlot(Style.FillMaterial, FillSlot);
 
 	bool bAnyCommitted = false;
 	if (Style.bGenerateGroundFill && FillSectionIndex >= 0 && FillData.IsValidMesh())
@@ -620,7 +647,7 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 			Style.FillColor,
 			Style.EmissiveStrength,
 			Style.FillColor.A,
-			0.0f,
+			0.45f,
 			Style.GridDensity);
 	}
 	else if (FillSectionIndex >= 0)
@@ -695,6 +722,228 @@ bool URVDVectorMeshComponent::BuildPolygonFromLocalPoints(
 			bWantTopCap ? TEXT("+顶盖") : TEXT(""),
 			GetTotalTriangleCount(), GetTotalVertexCount(), LastLengthOrPerimeterCm * 0.01f, LastAreaSquareMeters)
 		: TEXT("失败: 多边形无有效输出段");
+	return bAnyCommitted;
+}
+
+bool URVDVectorMeshComponent::BuildCircleEllipseFromWorldCenter(
+	const FVector& WorldCenter,
+	const FRVDCircleStyle& Style,
+	const int32 FillSectionIndex,
+	const int32 OutlineSectionIndex,
+	const int32 WallSectionIndex,
+	const int32 TopCapSectionIndex)
+{
+	const FVector LocalCenter = GetComponentTransform().InverseTransformPosition(WorldCenter);
+	return BuildCircleEllipseFromLocalCenter(LocalCenter, Style, FillSectionIndex, OutlineSectionIndex, WallSectionIndex, TopCapSectionIndex);
+}
+
+bool URVDVectorMeshComponent::BuildCircleEllipseFromLocalCenter(
+	const FVector& LocalCenter,
+	const FRVDCircleStyle& Style,
+	const int32 FillSectionIndex,
+	const int32 OutlineSectionIndex,
+	const int32 WallSectionIndex,
+	const int32 TopCapSectionIndex)
+{
+	const bool bWantWall = (Style.WallHeightCm > 1.0f) && (WallSectionIndex >= 0);
+	const bool bWantTopCap = bWantWall && Style.bGenerateTopCap && (TopCapSectionIndex >= 0);
+
+	FRVDMeshData FillData;
+	FRVDMeshData OutlineData;
+	FRVDMeshData WallData;
+	FRVDMeshData TopCapData;
+	if (!FRVDGeometryBuilder::BuildCircleEllipseMesh(
+		LocalCenter,
+		Style,
+		FillData,
+		(Style.bDrawOutline && OutlineSectionIndex >= 0) ? &OutlineData : nullptr,
+		bWantWall ? &WallData : nullptr,
+		bWantTopCap ? &TopCapData : nullptr))
+	{
+		if (FillSectionIndex >= 0) { ClearSection(FillSectionIndex); }
+		if (OutlineSectionIndex >= 0) { ClearSection(OutlineSectionIndex); }
+		if (WallSectionIndex >= 0) { ClearSection(WallSectionIndex); }
+		if (TopCapSectionIndex >= 0) { ClearSection(TopCapSectionIndex); }
+		bLastBuildSucceeded = false;
+		LastLengthOrPerimeterCm = 0.0f;
+		LastAreaSquareMeters = 0.0f;
+		LastBuildSummary = TEXT("失败: 圆形/椭圆参数无效");
+		return false;
+	}
+
+	LastLengthOrPerimeterCm = static_cast<float>(FillData.PerimeterOrLengthCm);
+	LastAreaSquareMeters = static_cast<float>(FillData.ExpectedNetAreaCm2 * 0.0001);
+
+	const ERVDBuiltInMaterialSlot FillSlot = RVDPrimCompInternal::ResolveZoneFillMaterialSlot(Style.FillStyle);
+	UMaterialInterface* FillMat = ResolveMaterialForSlot(Style.FillMaterial, FillSlot);
+
+	bool bAnyCommitted = false;
+	if (Style.bGenerateGroundFill && FillSectionIndex >= 0 && FillData.IsValidMesh())
+	{
+		bAnyCommitted |= CommitMeshDataToSection(
+			FillData,
+			FillSectionIndex,
+			FillMat,
+			Style.FillColor,
+			Style.EmissiveStrength,
+			Style.FillColor.A,
+			Style.FillAnimSpeed,
+			Style.GridDensity);
+	}
+	else if (FillSectionIndex >= 0)
+	{
+		ClearSection(FillSectionIndex);
+	}
+
+	if (Style.bDrawOutline && OutlineSectionIndex >= 0 && OutlineData.IsValidMesh())
+	{
+		UMaterialInterface* OutlineMat = ResolveMaterialForSlot(Style.OutlineMaterial, ERVDBuiltInMaterialSlot::RibbonFlow);
+		bAnyCommitted |= CommitMeshDataToSection(
+			OutlineData,
+			OutlineSectionIndex,
+			OutlineMat,
+			Style.OutlineColor,
+			Style.EmissiveStrength * 1.3f,
+			Style.OutlineColor.A,
+			0.0f,
+			1.0f,
+			static_cast<float>(static_cast<uint8>(ERVDRibbonPatternMode::Solid)),
+			0.52f);
+	}
+	else if (OutlineSectionIndex >= 0)
+	{
+		ClearSection(OutlineSectionIndex);
+	}
+
+	if (bWantWall && WallData.IsValidMesh())
+	{
+		const ERVDBuiltInMaterialSlot WallSlot = RVDPrimCompInternal::ResolvePolygonWallMaterialSlot(Style.WallStyle);
+		UMaterialInterface* WallMat = ResolveMaterialForSlot(Style.WallMaterial, WallSlot);
+		bAnyCommitted |= CommitMeshDataToSection(
+			WallData,
+			WallSectionIndex,
+			WallMat,
+			Style.WallColor,
+			Style.EmissiveStrength * 1.15f,
+			Style.WallColor.A,
+			Style.WallScanSpeed,
+			Style.WallGradientPower,
+			0.0f,
+			0.52f,
+			Style.WallPatternScale,
+			Style.WallBackgroundFill);
+	}
+	else if (WallSectionIndex >= 0)
+	{
+		ClearSection(WallSectionIndex);
+	}
+
+	if (bWantTopCap && TopCapData.IsValidMesh())
+	{
+		bAnyCommitted |= CommitMeshDataToSection(
+			TopCapData,
+			TopCapSectionIndex,
+			FillMat,
+			Style.FillColor,
+			Style.EmissiveStrength * 1.05f,
+			FMath::Clamp(Style.FillColor.A * 1.08f, 0.08f, 0.95f),
+			Style.FillAnimSpeed,
+			Style.GridDensity);
+	}
+	else if (TopCapSectionIndex >= 0)
+	{
+		ClearSection(TopCapSectionIndex);
+	}
+
+	bLastBuildSucceeded = bAnyCommitted;
+	LastBuildSummary = bAnyCommitted
+		? FString::Printf(TEXT("成功 | %s(%s%s) | %d 面 / %d 顶点 | 周长 %.2fm | 净面积 %.1fm²"),
+			Style.bUniformCircle ? TEXT("圆形") : TEXT("椭圆"),
+			bWantWall ? TEXT("含围墙") : TEXT("平面"),
+			bWantTopCap ? TEXT("+顶盖") : TEXT(""),
+			GetTotalTriangleCount(), GetTotalVertexCount(), LastLengthOrPerimeterCm * 0.01f, LastAreaSquareMeters)
+		: TEXT("失败: 圆形/椭圆无有效输出段");
+	return bAnyCommitted;
+}
+
+bool URVDVectorMeshComponent::BuildVertexBeamsFromWorldPoints(
+	const TArray<FVector>& WorldAnchorPoints,
+	const FRVDVertexBeamStyle& Style,
+	const int32 PillarSectionIndex,
+	const int32 BaseRingSectionIndex)
+{
+	if (!Style.bEnableVertexBeams || WorldAnchorPoints.IsEmpty())
+	{
+		if (PillarSectionIndex >= 0) { ClearSection(PillarSectionIndex); }
+		if (BaseRingSectionIndex >= 0) { ClearSection(BaseRingSectionIndex); }
+		return false;
+	}
+
+	TArray<FVector> LocalAnchors;
+	TransformWorldPointsToLocal(WorldAnchorPoints, LocalAnchors);
+	return BuildVertexBeamsFromLocalPoints(LocalAnchors, Style, PillarSectionIndex, BaseRingSectionIndex);
+}
+
+bool URVDVectorMeshComponent::BuildVertexBeamsFromLocalPoints(
+	const TArray<FVector>& LocalAnchorPoints,
+	const FRVDVertexBeamStyle& Style,
+	const int32 PillarSectionIndex,
+	const int32 BaseRingSectionIndex)
+{
+	if (!Style.bEnableVertexBeams || LocalAnchorPoints.IsEmpty())
+	{
+		if (PillarSectionIndex >= 0) { ClearSection(PillarSectionIndex); }
+		if (BaseRingSectionIndex >= 0) { ClearSection(BaseRingSectionIndex); }
+		return false;
+	}
+
+	FRVDMeshData PillarData;
+	FRVDMeshData BaseRingData;
+	const bool bWantBaseRing = Style.bShowBaseRing && (BaseRingSectionIndex >= 0);
+	if (!FRVDGeometryBuilder::BuildVertexBeamsMesh(LocalAnchorPoints, Style, PillarData, bWantBaseRing ? &BaseRingData : nullptr))
+	{
+		if (PillarSectionIndex >= 0) { ClearSection(PillarSectionIndex); }
+		if (BaseRingSectionIndex >= 0) { ClearSection(BaseRingSectionIndex); }
+		return false;
+	}
+
+	bool bAnyCommitted = false;
+	if (PillarSectionIndex >= 0 && PillarData.IsValidMesh())
+	{
+		UMaterialInterface* BeamMat = ResolveMaterialForSlot(Style.CustomBeamMaterial, ERVDBuiltInMaterialSlot::VertexBeam);
+		bAnyCommitted |= CommitMeshDataToSection(
+			PillarData,
+			PillarSectionIndex,
+			BeamMat,
+			Style.BeamColor,
+			Style.EmissiveStrength,
+			Style.Opacity,
+			Style.AnimSpeed,
+			Style.GradientPower);
+	}
+	else if (PillarSectionIndex >= 0)
+	{
+		ClearSection(PillarSectionIndex);
+	}
+
+	if (bWantBaseRing && BaseRingData.IsValidMesh())
+	{
+		UMaterialInterface* RingMat = LoadBuiltInMaterial(ERVDBuiltInMaterialSlot::POIPulseRing);
+		bAnyCommitted |= CommitMeshDataToSection(
+			BaseRingData,
+			BaseRingSectionIndex,
+			RingMat,
+			Style.BeamColor,
+			Style.EmissiveStrength * 1.15f,
+			FMath::Clamp(Style.Opacity * 1.05f, 0.1f, 1.0f),
+			FMath::Max(0.25f, FMath::Abs(Style.AnimSpeed) * 0.85f),
+			1.0f);
+	}
+	else if (BaseRingSectionIndex >= 0)
+	{
+		ClearSection(BaseRingSectionIndex);
+	}
+
 	return bAnyCommitted;
 }
 

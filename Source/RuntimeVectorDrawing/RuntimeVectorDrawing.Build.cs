@@ -15,7 +15,9 @@ public class RuntimeVectorDrawing : ModuleRules
 				"CoreUObject",
 				"Engine",
 				"UMG",
-				"ProceduralMeshComponent"
+				"ProceduralMeshComponent",
+				"Json",
+				"JsonLibrary"
 			}
 		);
 

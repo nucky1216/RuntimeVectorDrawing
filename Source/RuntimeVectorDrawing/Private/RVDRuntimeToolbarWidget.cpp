@@ -104,6 +104,9 @@ TSharedRef<SWidget> URVDRuntimeToolbarWidget::RebuildWidget()
 		BtnModePolygon = MakeButton(TEXT("BtnPolygon"), TEXT("多边形面"), RVDToolbarColors::BtnIdle);
 		BtnModePolygon->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickModePolygon);
 
+		BtnModeCircle = MakeButton(TEXT("BtnCircle"), TEXT("圆形/椭圆"), RVDToolbarColors::BtnIdle);
+		BtnModeCircle->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickModeCircle);
+
 		// 2. 线宽 / 管径快速调节
 		UButton* BtnMinus = MakeButton(TEXT("BtnSizeMinus"), TEXT("-"), RVDToolbarColors::BtnAction, 26.0f);
 		BtnMinus->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickSizeMinus);
@@ -128,6 +131,9 @@ TSharedRef<SWidget> URVDRuntimeToolbarWidget::RebuildWidget()
 
 		BtnThroughWall = MakeButton(TEXT("BtnThroughWall"), TEXT("透视:关"), RVDToolbarColors::BtnAction);
 		BtnThroughWall->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickToggleThroughWall);
+
+		BtnVertexBeams = MakeButton(TEXT("BtnVertexBeams"), TEXT("光束:关"), RVDToolbarColors::BtnAction);
+		BtnVertexBeams->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickToggleVertexBeams);
 
 		// 3. 5 色快捷色板
 		auto MakeSwatch = [this, TopRow](const TCHAR* Name, const FLinearColor& SwatchColor) -> UButton*
@@ -207,6 +213,9 @@ TSharedRef<SWidget> URVDRuntimeToolbarWidget::RebuildWidget()
 
 		BtnRibbonFillet = MakeSubButton(TEXT("BtnRibbonFillet"), TEXT("圆角:关"), RVDToolbarColors::BtnAction);
 		BtnRibbonFillet->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickToggleRibbonFillet);
+
+		BtnCircleShapeToggle = MakeSubButton(TEXT("BtnCircleShapeToggle"), TEXT("形状:正圆"), RVDToolbarColors::BtnAction);
+		BtnCircleShapeToggle->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickToggleCircleEllipseShape);
 
 		BtnWallMinus = MakeSubButton(TEXT("BtnWallMinus"), TEXT("墙-"), RVDToolbarColors::BtnAction, 30.0f);
 		BtnWallMinus->OnClicked.AddDynamic(this, &URVDRuntimeToolbarWidget::HandleClickWallHeightMinus);
@@ -313,6 +322,7 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 	SetActiveHighlight(BtnModeRibbon, Mode == ERVDDrawToolMode::Ribbon);
 	SetActiveHighlight(BtnModePipe, Mode == ERVDDrawToolMode::Pipe);
 	SetActiveHighlight(BtnModePolygon, Mode == ERVDDrawToolMode::Polygon);
+	SetActiveHighlight(BtnModeCircle, Mode == ERVDDrawToolMode::CircleEllipse);
 
 	if (Sub && SizeValueText.IsValid())
 	{
@@ -323,6 +333,10 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 		else if (Mode == ERVDDrawToolMode::Polygon)
 		{
 			SizeValueText->SetText(FText::FromString(FString::Printf(TEXT("边框 %.0fcm"), Sub->GetActivePolygonStyle().OutlineWidthCm)));
+		}
+		else if (Mode == ERVDDrawToolMode::CircleEllipse)
+		{
+			SizeValueText->SetText(FText::FromString(FString::Printf(TEXT("边框 %.0fcm"), Sub->GetActiveCircleStyle().OutlineWidthCm)));
 		}
 		else
 		{
@@ -340,14 +354,26 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 		}
 	}
 
+	if (Sub && BtnVertexBeams.IsValid())
+	{
+		const bool bBeamOn = Sub->GetActiveVertexBeamStyle().bEnableVertexBeams;
+		BtnVertexBeams->SetBackgroundColor(bBeamOn ? RVDToolbarColors::BtnActive : RVDToolbarColors::BtnAction);
+		if (UTextBlock* Txt = Cast<UTextBlock>(BtnVertexBeams->GetContent()))
+		{
+			Txt->SetText(FText::FromString(bBeamOn ? TEXT("光束:开") : TEXT("光束:关")));
+		}
+	}
+
 	if (SubStyleRow.IsValid())
 	{
 		const bool bShowRibbonSub = (Mode == ERVDDrawToolMode::Ribbon);
-		const bool bShowPolySub = (Mode == ERVDDrawToolMode::Polygon);
-		SubStyleRow->SetVisibility((bShowRibbonSub || bShowPolySub) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
+		const bool bShowCircleSub = (Mode == ERVDDrawToolMode::CircleEllipse);
+		const bool bShowAreaWallSub = (Mode == ERVDDrawToolMode::Polygon || Mode == ERVDDrawToolMode::CircleEllipse);
+		SubStyleRow->SetVisibility((bShowRibbonSub || bShowAreaWallSub) ? ESlateVisibility::Visible : ESlateVisibility::Collapsed);
 
 		const ESlateVisibility RibbonVis = bShowRibbonSub ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
-		const ESlateVisibility PolyVis = bShowPolySub ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+		const ESlateVisibility CircleVis = bShowCircleSub ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
+		const ESlateVisibility PolyVis = bShowAreaWallSub ? ESlateVisibility::Visible : ESlateVisibility::Collapsed;
 
 		if (BtnRibbonPattern.IsValid())
 		{
@@ -387,14 +413,27 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 			}
 		}
 
+		if (BtnCircleShapeToggle.IsValid())
+		{
+			BtnCircleShapeToggle->SetVisibility(CircleVis);
+			if (Sub && bShowCircleSub)
+			{
+				const bool bIsCircle = Sub->GetActiveCircleStyle().bUniformCircle;
+				if (UTextBlock* Txt = Cast<UTextBlock>(BtnCircleShapeToggle->GetContent()))
+				{
+					Txt->SetText(FText::FromString(bIsCircle ? TEXT("形状:正圆") : TEXT("形状:椭圆")));
+				}
+			}
+		}
+
 		if (BtnWallMinus.IsValid()) { BtnWallMinus->SetVisibility(PolyVis); }
 		if (BtnWallPlus.IsValid()) { BtnWallPlus->SetVisibility(PolyVis); }
 		if (WallHeightValueText.IsValid())
 		{
 			WallHeightValueText->SetVisibility(PolyVis);
-			if (Sub && bShowPolySub)
+			if (Sub && bShowAreaWallSub)
 			{
-				const float WallH = Sub->GetActivePolygonStyle().WallHeightCm;
+				const float WallH = bShowCircleSub ? Sub->GetActiveCircleStyle().WallHeightCm : Sub->GetActivePolygonStyle().WallHeightCm;
 				WallHeightValueText->SetText(FText::FromString(WallH > 1.0f
 					? FString::Printf(TEXT("围墙 %.0fcm"), WallH)
 					: TEXT("围墙 关(平面)")));
@@ -403,10 +442,11 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 		if (BtnPolygonTopCap.IsValid())
 		{
 			BtnPolygonTopCap->SetVisibility(PolyVis);
-			if (Sub && bShowPolySub)
+			if (Sub && bShowAreaWallSub)
 			{
-				const FRVDPolygonStyle& Poly = Sub->GetActivePolygonStyle();
-				const bool bCapOn = (Poly.WallHeightCm > 1.0f && Poly.bGenerateTopCap);
+				const bool bCapOn = bShowCircleSub
+					? (Sub->GetActiveCircleStyle().WallHeightCm > 1.0f && Sub->GetActiveCircleStyle().bGenerateTopCap)
+					: (Sub->GetActivePolygonStyle().WallHeightCm > 1.0f && Sub->GetActivePolygonStyle().bGenerateTopCap);
 				BtnPolygonTopCap->SetBackgroundColor(bCapOn ? RVDToolbarColors::BtnActive : RVDToolbarColors::BtnAction);
 				if (UTextBlock* Txt = Cast<UTextBlock>(BtnPolygonTopCap->GetContent()))
 				{
@@ -417,9 +457,9 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 		if (BtnPolygonGroundFill.IsValid())
 		{
 			BtnPolygonGroundFill->SetVisibility(PolyVis);
-			if (Sub && bShowPolySub)
+			if (Sub && bShowAreaWallSub)
 			{
-				const bool bFillOn = Sub->GetActivePolygonStyle().bGenerateGroundFill;
+				const bool bFillOn = bShowCircleSub ? Sub->GetActiveCircleStyle().bGenerateGroundFill : Sub->GetActivePolygonStyle().bGenerateGroundFill;
 				BtnPolygonGroundFill->SetBackgroundColor(bFillOn ? RVDToolbarColors::BtnActive : RVDToolbarColors::BtnAction);
 				if (UTextBlock* Txt = Cast<UTextBlock>(BtnPolygonGroundFill->GetContent()))
 				{
@@ -449,6 +489,12 @@ void URVDRuntimeToolbarWidget::RefreshVisualState()
 		case ERVDDrawToolMode::Polygon:
 			Hint = FString::Printf(TEXT("【多边形面模式】左键加点(>=3点) · 右键短按/Enter闭合 · 已落 %d 点 · 面积 %.1fm² · 周长 %.1fm | 已创建: %d"),
 				CachedPendingPoints, CachedPreviewAreaSqM, CachedPreviewLenCm * 0.01f, TotalCount);
+			break;
+		case ERVDDrawToolMode::CircleEllipse:
+			Hint = FString::Printf(TEXT("【%s模式】左键第1点定中心 · 第2点定半径%s · 面积 %.1fm² · 周长 %.1fm | 已创建: %d"),
+				(Sub && !Sub->GetActiveCircleStyle().bUniformCircle) ? TEXT("椭圆区域") : TEXT("圆形区域"),
+				(Sub && !Sub->GetActiveCircleStyle().bUniformCircle) ? TEXT(" · 第3点定短轴完成") : TEXT("自动完成"),
+				CachedPreviewAreaSqM, CachedPreviewLenCm * 0.01f, TotalCount);
 			break;
 		case ERVDDrawToolMode::None:
 		default:
@@ -483,6 +529,16 @@ void URVDRuntimeToolbarWidget::ApplyActivePresetColor(const FLinearColor& NewCol
 	Poly.OutlineColor = NewColor;
 	Sub->SetActivePolygonStyle(Poly);
 
+	FRVDCircleStyle Circle = Sub->GetActiveCircleStyle();
+	Circle.FillColor = FLinearColor(NewColor.R, NewColor.G, NewColor.B, 0.48f);
+	Circle.WallColor = FLinearColor(NewColor.R, NewColor.G, NewColor.B, 0.80f);
+	Circle.OutlineColor = NewColor;
+	Sub->SetActiveCircleStyle(Circle);
+
+	FRVDVertexBeamStyle Beam = Sub->GetActiveVertexBeamStyle();
+	Beam.BeamColor = NewColor;
+	Sub->SetActiveVertexBeamStyle(Beam);
+
 	FRVDPOIStyle POI = Sub->GetActivePOIStyle();
 	POI.AccentColor = NewColor;
 	Sub->SetActivePOIStyle(POI);
@@ -493,6 +549,29 @@ void URVDRuntimeToolbarWidget::HandleClickModePOI()     { if (URVDDrawingSubsyst
 void URVDRuntimeToolbarWidget::HandleClickModeRibbon()  { if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get()) { Sub->SetDrawToolMode(ERVDDrawToolMode::Ribbon); } }
 void URVDRuntimeToolbarWidget::HandleClickModePipe()    { if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get()) { Sub->SetDrawToolMode(ERVDDrawToolMode::Pipe); } }
 void URVDRuntimeToolbarWidget::HandleClickModePolygon() { if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get()) { Sub->SetDrawToolMode(ERVDDrawToolMode::Polygon); } }
+void URVDRuntimeToolbarWidget::HandleClickModeCircle()  { if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get()) { Sub->SetDrawToolMode(ERVDDrawToolMode::CircleEllipse); } }
+
+void URVDRuntimeToolbarWidget::HandleClickToggleVertexBeams()
+{
+	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
+	{
+		FRVDVertexBeamStyle Beam = Sub->GetActiveVertexBeamStyle();
+		Beam.bEnableVertexBeams = !Beam.bEnableVertexBeams;
+		Sub->SetActiveVertexBeamStyle(Beam);
+		RefreshVisualState();
+	}
+}
+
+void URVDRuntimeToolbarWidget::HandleClickToggleCircleEllipseShape()
+{
+	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
+	{
+		FRVDCircleStyle Circle = Sub->GetActiveCircleStyle();
+		Circle.bUniformCircle = !Circle.bUniformCircle;
+		Sub->SetActiveCircleStyle(Circle);
+		RefreshVisualState();
+	}
+}
 
 void URVDRuntimeToolbarWidget::HandleClickSizeMinus()
 {
@@ -511,6 +590,12 @@ void URVDRuntimeToolbarWidget::HandleClickSizeMinus()
 		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
 		Style.OutlineWidthCm = FMath::Max(6.0f, Style.OutlineWidthCm - 8.0f);
 		Sub->SetActivePolygonStyle(Style);
+	}
+	else if (Sub->GetDrawToolMode() == ERVDDrawToolMode::CircleEllipse)
+	{
+		FRVDCircleStyle Style = Sub->GetActiveCircleStyle();
+		Style.OutlineWidthCm = FMath::Max(6.0f, Style.OutlineWidthCm - 8.0f);
+		Sub->SetActiveCircleStyle(Style);
 	}
 	else
 	{
@@ -538,6 +623,12 @@ void URVDRuntimeToolbarWidget::HandleClickSizePlus()
 		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
 		Style.OutlineWidthCm = FMath::Min(200.0f, Style.OutlineWidthCm + 8.0f);
 		Sub->SetActivePolygonStyle(Style);
+	}
+	else if (Sub->GetDrawToolMode() == ERVDDrawToolMode::CircleEllipse)
+	{
+		FRVDCircleStyle Style = Sub->GetActiveCircleStyle();
+		Style.OutlineWidthCm = FMath::Min(200.0f, Style.OutlineWidthCm + 8.0f);
+		Sub->SetActiveCircleStyle(Style);
 	}
 	else
 	{
@@ -586,13 +677,20 @@ void URVDRuntimeToolbarWidget::HandleClickWallHeightMinus()
 {
 	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
 	{
-		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
-		Style.WallHeightCm = FMath::Max(0.0f, Style.WallHeightCm - 120.0f);
-		if (Style.WallHeightCm <= 1.0f)
+		if (Sub->GetDrawToolMode() == ERVDDrawToolMode::CircleEllipse)
 		{
-			Style.bGenerateGroundFill = true;
+			FRVDCircleStyle Style = Sub->GetActiveCircleStyle();
+			Style.WallHeightCm = FMath::Max(0.0f, Style.WallHeightCm - 120.0f);
+			if (Style.WallHeightCm <= 1.0f) { Style.bGenerateGroundFill = true; }
+			Sub->SetActiveCircleStyle(Style);
 		}
-		Sub->SetActivePolygonStyle(Style);
+		else
+		{
+			FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
+			Style.WallHeightCm = FMath::Max(0.0f, Style.WallHeightCm - 120.0f);
+			if (Style.WallHeightCm <= 1.0f) { Style.bGenerateGroundFill = true; }
+			Sub->SetActivePolygonStyle(Style);
+		}
 		RefreshVisualState();
 	}
 }
@@ -601,9 +699,18 @@ void URVDRuntimeToolbarWidget::HandleClickWallHeightPlus()
 {
 	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
 	{
-		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
-		Style.WallHeightCm = FMath::Min(2400.0f, Style.WallHeightCm + 120.0f);
-		Sub->SetActivePolygonStyle(Style);
+		if (Sub->GetDrawToolMode() == ERVDDrawToolMode::CircleEllipse)
+		{
+			FRVDCircleStyle Style = Sub->GetActiveCircleStyle();
+			Style.WallHeightCm = FMath::Min(2400.0f, Style.WallHeightCm + 120.0f);
+			Sub->SetActiveCircleStyle(Style);
+		}
+		else
+		{
+			FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
+			Style.WallHeightCm = FMath::Min(2400.0f, Style.WallHeightCm + 120.0f);
+			Sub->SetActivePolygonStyle(Style);
+		}
 		RefreshVisualState();
 	}
 }
@@ -612,14 +719,20 @@ void URVDRuntimeToolbarWidget::HandleClickTogglePolygonTopCap()
 {
 	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
 	{
-		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
-		Style.bGenerateTopCap = !Style.bGenerateTopCap;
-		// 开启顶盖时若当前未拉伸围墙，自动给出默认 240cm 围墙高度便于即时看见 3D 带盖柱体
-		if (Style.bGenerateTopCap && Style.WallHeightCm <= 1.0f)
+		if (Sub->GetDrawToolMode() == ERVDDrawToolMode::CircleEllipse)
 		{
-			Style.WallHeightCm = 240.0f;
+			FRVDCircleStyle Style = Sub->GetActiveCircleStyle();
+			Style.bGenerateTopCap = !Style.bGenerateTopCap;
+			if (Style.bGenerateTopCap && Style.WallHeightCm <= 1.0f) { Style.WallHeightCm = 240.0f; }
+			Sub->SetActiveCircleStyle(Style);
 		}
-		Sub->SetActivePolygonStyle(Style);
+		else
+		{
+			FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
+			Style.bGenerateTopCap = !Style.bGenerateTopCap;
+			if (Style.bGenerateTopCap && Style.WallHeightCm <= 1.0f) { Style.WallHeightCm = 240.0f; }
+			Sub->SetActivePolygonStyle(Style);
+		}
 		RefreshVisualState();
 	}
 }
@@ -628,14 +741,20 @@ void URVDRuntimeToolbarWidget::HandleClickTogglePolygonGroundFill()
 {
 	if (URVDDrawingSubsystem* Sub = BoundSubsystem.Get())
 	{
-		FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
-		Style.bGenerateGroundFill = !Style.bGenerateGroundFill;
-		// 仅关闭地面填充时若没有围墙则自动拉起 240cm 围墙，避免整个多边形变空不可见
-		if (!Style.bGenerateGroundFill && Style.WallHeightCm <= 1.0f)
+		if (Sub->GetDrawToolMode() == ERVDDrawToolMode::CircleEllipse)
 		{
-			Style.WallHeightCm = 240.0f;
+			FRVDCircleStyle Style = Sub->GetActiveCircleStyle();
+			Style.bGenerateGroundFill = !Style.bGenerateGroundFill;
+			if (!Style.bGenerateGroundFill && Style.WallHeightCm <= 1.0f) { Style.WallHeightCm = 240.0f; }
+			Sub->SetActiveCircleStyle(Style);
 		}
-		Sub->SetActivePolygonStyle(Style);
+		else
+		{
+			FRVDPolygonStyle Style = Sub->GetActivePolygonStyle();
+			Style.bGenerateGroundFill = !Style.bGenerateGroundFill;
+			if (!Style.bGenerateGroundFill && Style.WallHeightCm <= 1.0f) { Style.WallHeightCm = 240.0f; }
+			Sub->SetActivePolygonStyle(Style);
+		}
 		RefreshVisualState();
 	}
 }
