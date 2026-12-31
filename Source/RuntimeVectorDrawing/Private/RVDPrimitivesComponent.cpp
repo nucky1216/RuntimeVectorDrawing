@@ -399,7 +399,7 @@ void URVDVectorMeshComponent::ApplySectionMID(
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_AnimSpeedHorizontal, AnimSpeed * 0.5f);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_Brightness, EmissiveStrength);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CornerBeamStrength, FMath::Max(0.0f, CornerBeamStrength));
-		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CornerBeamWidthCm, FMath::Clamp(CornerBeamWidthCm, 4.0f, 200.0f));
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CornerBeamWidthCm, FMath::Clamp(CornerBeamWidthCm, 4.0f, 5000.0f));
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_EndFadeRatio, FMath::Clamp(EndFadeRatio, 0.0f, 0.45f));
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_NodeRadiusCm, FMath::Clamp(NodeRadiusCm, 4.0f, 300.0f));
 		MID->SetVectorParameterValue(RVDPrimCompInternal::Param_OccludedColor, OccludedColor);
@@ -463,6 +463,7 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 	if (MeshData.UV1.Num() == MeshData.Vertices.Num())
 	{
 		static const TArray<FVector2D> EmptyUVs;
+		const TArray<FVector2D>& UseUV2 = (MeshData.UV2.Num() == MeshData.Vertices.Num()) ? MeshData.UV2 : EmptyUVs;
 		MeshComp->CreateMeshSection_LinearColor(
 			SectionIndex,
 			MeshData.Vertices,
@@ -470,7 +471,7 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 			MeshData.Normals,
 			MeshData.UVs,
 			MeshData.UV1,
-			EmptyUVs,
+			UseUV2,
 			EmptyUVs,
 			MeshData.VertexColors,
 			MeshData.Tangents,

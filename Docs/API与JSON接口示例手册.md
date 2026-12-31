@@ -275,7 +275,7 @@
 | `wallGradientPower` / `wallScanSpeed` / `wallPatternScale` / `wallBackgroundFill` | number | `1.8` / `0.55` / `1.0` / `0.35` | 围墙垂直渐隐幂次、动效/频谱跳动速度（`SmartCityBoundary` 设 `0` 冻结、默认 `1.15` 随机跳动）、纹样/频谱列密度缩放、底雾填充强度 |
 | `cornerBeams` / `enableCornerBeams` | bool | `true` | 是否在多边形墙面真实转角处以**纯材质 `UV1` 距离通道**表现竖向尖针光束与外溢柔光（零额外几何体，且不在线/点/圆形上出现） |
 | `cornerBeamStrength` | number | `1.25` | 多边形墙角光柱发光强度（推荐 `SmartCityBoundary` 设 `1.6 ~ 2.0`） |
-| `cornerBeamWidthCm` | number | `48.0` | 多边形墙角光柱物理横向扩散宽度（cm，推荐 `38 ~ 52`） |
+| `cornerBeamWidthCm` | number | `48.0` | 多边形墙角光柱物理横向扩散宽度（cm，支持 `4 ~ 5000`；街道尺度推荐 `38 ~ 52`，千米级城市电子围栏推荐 `400 ~ 1500`；底层自动按拐角保真带拆分并钳位 `UV1 <= 25000 cm`，杜绝 FP16 溢出整墙泛白） |
 | `drawOutline` / `outlineWidthCm` / `outlineColor` | bool/num/color | `true` / `20` | 是否生成闭合无折叠高光边框 |
 | `fillMaterial` / `wallMaterial` / `outlineMaterial` | string | `""` | 分别覆写底面/围墙/边框自定义材质路径 |
 

@@ -1277,7 +1277,39 @@ bool FRVDAdvancedPathFeaturesTest::RunTest(const FString& Parameters)
 		FRVDMeshData Mesh;
 		TestTrue(TEXT("燕尾凹口箭头 + 多停点彩虹渐变条带应构建成功"), FRVDGeometryBuilder::BuildRibbonMesh(StraightL, Style, Mesh));
 		VerifyTopSurface2DFoldFree(*this, Mesh, TEXT("燕尾箭头彩虹条带"));
+		TestEqual(TEXT("燕尾箭头主干与双翼必须融合为单个连通多边形（零颈部断裂）"), Mesh.OutputPolygonCount, 1);
+		TestEqual(TEXT("燕尾箭头内部不得存在任何三角孔洞"), Mesh.OutputHoleCount, 0);
 		TestTrue(TEXT("顶点色应存在明显多色变化"), Mesh.VertexColors.Num() == Mesh.Vertices.Num() && Mesh.VertexColors[0] != Mesh.VertexColors.Last());
+		bool bAllUV1HalfSafe = true;
+		for (const FVector2D& U1 : Mesh.UV1)
+		{
+			if (!FMath::IsFinite(U1.X) || !FMath::IsFinite(U1.Y) || U1.Y > 25001.0f || U1.Y < -0.01f)
+			{
+				bAllUV1HalfSafe = false;
+				break;
+			}
+		}
+		TestTrue(TEXT("燕尾箭头条带全部 UV1.y 必须有限且 <= 25000cm (FP16安全)"), bAllUV1HalfSafe);
+
+		// 校验 UV2 真实外轮廓欧氏距离场与箭头区域标记
+		TestEqual(TEXT("燕尾箭头条带 UV2 数量必须与顶点数量一致"), Mesh.UV2.Num(), Mesh.Vertices.Num());
+		bool bAllUV2Enabled = true;
+		bool bHasOuterRim = false;
+		bool bHasArrowOuter = false;
+		bool bHasArrowInterior = false;
+		for (const FVector2D& U2 : Mesh.UV2)
+		{
+			if (U2.Y < 1.0f) { bAllUV2Enabled = false; }
+			if (U2.X <= 0.01f) { bHasOuterRim = true; }
+			if (U2.Y > 1.35f)
+			{
+				if (U2.X <= 0.02f) { bHasArrowOuter = true; }
+				if (U2.X >= 0.40f) { bHasArrowInterior = true; }
+			}
+		}
+		TestTrue(TEXT("燕尾箭头条带全部顶点 UV2.y 必须 >= 1.0（已启用真实边界 SDF）"), bAllUV2Enabled);
+		TestTrue(TEXT("必须存在外轮廓顶点满足 UV2.x <= 0.01"), bHasOuterRim);
+		TestTrue(TEXT("箭头区域(UV2.y>1.35)必须同时包含外沿边界顶点与饱满腹心内点"), bHasArrowOuter && bHasArrowInterior);
 	}
 
 	// 3) 立式垂直悬浮丝带（VerticalUpright）与 3D 贴面爬墙丝带（Surface3DFollow）
@@ -1367,6 +1399,132 @@ bool FRVDAdvancedPathFeaturesTest::RunTest(const FString& Parameters)
 			TestWorld->DestroyWorld(false);
 			GEngine->DestroyWorldContext(TestWorld);
 		}
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDKilometerScaleWallFP16SafeTest,
+	"RuntimeVectorDrawing.Geometry.KilometerScaleWallFP16SafeCornerBeams",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDKilometerScaleWallFP16SafeTest::RunTest(const FString& Parameters)
+{
+	// 1) 4 km × 3 km (400,000 cm × 300,000 cm) 城市级电子围栏，覆盖默认 42cm 与城市级 1200cm 两种光柱宽度
+	const TArray<FVector> CityFencePts = {
+		FVector(0.0, 0.0, 0.0),
+		FVector(400000.0, 0.0, 0.0),
+		FVector(400000.0, 300000.0, 0.0),
+		FVector(0.0, 300000.0, 0.0)
+	};
+	const float TestBeamWidths[2] = { 42.0f, 1200.0f };
+	for (const float BeamW : TestBeamWidths)
+	{
+		FRVDPolygonStyle WallStyle;
+		WallStyle.bGenerateGroundFill = false;
+		WallStyle.bDrawOutline = false;
+		WallStyle.WallHeightCm = 15000.0f;
+		WallStyle.WallStyle = ERVDPolygonWallStyle::SmartCityBoundary;
+		WallStyle.bEnableCornerBeams = true;
+		WallStyle.CornerBeamWidthCm = BeamW;
+		WallStyle.UVTileSizeCm = 10000.0f;
+
+		FRVDMeshData FillMesh, WallMesh;
+		TestTrue(FString::Printf(TEXT("4km×3km 城市围栏构建应成功 (BeamW=%.0f)"), BeamW),
+			FRVDGeometryBuilder::BuildPolygonMesh(CityFencePts, WallStyle, FillMesh, nullptr, &WallMesh, nullptr));
+		TestTrue(TEXT("4km×3km 围墙网格必须有效"), WallMesh.IsValidMesh());
+		// 4 条超长边各自拆分为 3 个子 Quad（12 Quads = 24 Tris）
+		TestEqual(FString::Printf(TEXT("4km×3km 围墙每条长边应拆分出拐角保真带+平坦中段 (共24三角, BeamW=%.0f)"), BeamW),
+			WallMesh.GetTriangleCount(), 24);
+
+		bool bAllUV1Safe = true;
+		bool bAllUV0Safe = true;
+		bool bHasCornerZero = false;
+		bool bHasFlatMiddle = false;
+		for (int32 i = 0; i < WallMesh.Vertices.Num(); ++i)
+		{
+			const FVector2D& U0 = WallMesh.UVs[i];
+			const FVector2D& U1 = WallMesh.UV1[i];
+			if (!FMath::IsFinite(U0.X) || !FMath::IsFinite(U0.Y) || FMath::Abs(U0.X) > 65000.0f || FMath::Abs(U0.Y) > 65000.0f)
+			{
+				bAllUV0Safe = false;
+			}
+			if (!FMath::IsFinite(U1.X) || !FMath::IsFinite(U1.Y) || U1.X < -0.01f || U1.Y < -0.01f || U1.X > 25001.0f || U1.Y > 25001.0f)
+			{
+				bAllUV1Safe = false;
+			}
+			if (FMath::Min(U1.X, U1.Y) <= 1.0f)
+			{
+				bHasCornerZero = true;
+			}
+			if (U1.X >= 2499.0f && U1.Y >= 2499.0f)
+			{
+				bHasFlatMiddle = true;
+			}
+		}
+
+		// 检查围墙中段所有三角面严格无光柱弥散（重心 X/Y 距四条角点 > 20000cm 时顶点 UV1 均 >= 2499cm）
+		bool bMiddleClean = true;
+		const int32 NumTris = WallMesh.GetTriangleCount();
+		for (int32 t = 0; t < NumTris; ++t)
+		{
+			const int32 I0 = WallMesh.Triangles[t * 3 + 0];
+			const int32 I1 = WallMesh.Triangles[t * 3 + 1];
+			const int32 I2 = WallMesh.Triangles[t * 3 + 2];
+			const FVector Centroid = (WallMesh.Vertices[I0] + WallMesh.Vertices[I1] + WallMesh.Vertices[I2]) / 3.0;
+			double MinCornerDist2D = TNumericLimits<double>::Max();
+			for (const FVector& CP : CityFencePts)
+			{
+				MinCornerDist2D = FMath::Min(MinCornerDist2D, FVector2d::Distance(FVector2d(Centroid.X, Centroid.Y), FVector2d(CP.X, CP.Y)));
+			}
+			if (MinCornerDist2D > 50000.0)
+			{
+				const int32 TriVerts[3] = { I0, I1, I2 };
+				for (const int32 VI : TriVerts)
+				{
+					if (WallMesh.UV1[VI].X < 2499.0f || WallMesh.UV1[VI].Y < 2499.0f)
+					{
+						bMiddleClean = false;
+					}
+				}
+			}
+		}
+
+		TestTrue(FString::Printf(TEXT("围墙全部 UV0 必须有限且低于 FP16 上限 (BeamW=%.0f)"), BeamW), bAllUV0Safe);
+		TestTrue(FString::Printf(TEXT("围墙全部 UV1 必须有限且严格 <= 25000cm (BeamW=%.0f)"), BeamW), bAllUV1Safe);
+		TestTrue(TEXT("真实拐角顶点必须保留 min(UV1.x, UV1.y) <= 1cm"), bHasCornerZero);
+		TestTrue(TEXT("长边中段必须存在平坦无光柱顶点 (UV1 >= 2499cm)"), bHasFlatMiddle);
+		TestTrue(TEXT("远离角点 500m 以上的中段三角形所有顶点 UV1 均须 >= 2499cm（零光柱弥散）"), bMiddleClean);
+
+		const double ExpectedArea = (400000.0 + 300000.0) * 2.0 * 15000.0;
+		const double AreaErr = FMath::Abs(WallMesh.TriangulatedAreaCm2 - ExpectedArea) / ExpectedArea;
+		TestTrue(FString::Printf(TEXT("拆分后 4km×3km 围墙表面积守恒误差 < 0.1%% (实际=%.5f%%)"), AreaErr * 100.0), AreaErr < 0.001);
+	}
+
+	// 2) 直径 4 km 圆形围墙：验证所有 UV1 不再使用 99999.0f（必须 <= 25000cm）
+	{
+		FRVDCircleStyle CircleStyle;
+		CircleStyle.bUniformCircle = true;
+		CircleStyle.RadiusXCm = 200000.0f;
+		CircleStyle.WallHeightCm = 12000.0f;
+		CircleStyle.bGenerateGroundFill = false;
+		CircleStyle.bDrawOutline = false;
+		CircleStyle.UVTileSizeCm = 10000.0f;
+
+		FRVDMeshData FillMesh, CircleWall;
+		TestTrue(TEXT("直径 4km 圆形围墙构建应成功"),
+			FRVDGeometryBuilder::BuildCircleEllipseMesh(FVector::ZeroVector, CircleStyle, FillMesh, nullptr, &CircleWall, nullptr));
+		bool bCircleUV1Safe = true;
+		for (const FVector2D& U1 : CircleWall.UV1)
+		{
+			if (!FMath::IsFinite(U1.X) || !FMath::IsFinite(U1.Y) || U1.X > 25001.0f || U1.Y > 25001.0f)
+			{
+				bCircleUV1Safe = false;
+				break;
+			}
+		}
+		TestTrue(TEXT("圆形围墙全部 UV1 必须有限且 <= 25000cm（杜绝 99999.0f FP16 溢出成 +Inf）"), bCircleUV1Safe);
 	}
 
 	return true;

@@ -128,7 +128,7 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
 > - **坐标格式**：支持 `[x, y, z]` 数组（省略 `z` 默认 `0`）或 `{"x": 0, "y": 0, "z": 0}` 对象；
 > - **颜色格式**：支持 Hex 字符串 `"#38BDF8FF"` / `"#38BDF8"`、浮点数组 `[0.2, 0.8, 1.0, 0.9]`、整数数组 `[56, 189, 248, 255]` 或 `{"r":..., "g":..., "b":..., "a":...}`；
 > - **一键关键字换肤**：任意矢量对象传入 `"materialPreset": "Ribbon_LaserPulse"` 或中文关键字 `"materialKeyword": "蜂窝"`，自动查询 `DT_RVD_MaterialPresets` 并套用对应材质（同时保留 JSON 中显式覆盖的颜色和尺寸）；
-> - **多边形墙角垂直光柱**：仅在多边形围墙材质上基于 `UV1` 真实拐角物理距离表现（不在线/点/圆上生成实体圆柱），在 `polygon` 的 `style` 中通过 `"cornerBeams": true`、`"cornerBeamStrength": 1.85`、`"cornerBeamWidthCm": 42` 调节。
+> - **多边形墙角垂直光柱**：仅在多边形围墙材质上基于 `UV1` 真实拐角物理距离表现（不在线/点/圆上生成实体圆柱），支持街道尺度至千米级城市电子围栏（`"cornerBeamWidthCm"` 支持 `4 ~ 5000 cm`，长边自动拆分拐角保真带并钳位 `UV1 <= 25000 cm` 规避 UE FP16 溢出泛白），在 `polygon` 的 `style` 中通过 `"cornerBeams": true`、`"cornerBeamStrength": 1.85`、`"cornerBeamWidthCm": 42` 调节。
 
 #### 示例 1：激光流光宽条带（Ribbon）
 ```json

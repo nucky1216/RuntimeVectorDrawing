@@ -535,8 +535,8 @@ struct RUNTIMEVECTORDRAWING_API FRVDPolygonStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "墙角光柱亮度", ClampMin = "0.0", ClampMax = "5.0", EditCondition = "WallHeightCm > 0 && bEnableCornerBeams", EditConditionHides))
 	float CornerBeamStrength = 1.45f;
 
-	/** 多边形墙角垂直光柱辉光半宽（cm，物理厘米尺度不受单边长度拉伸影响） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "墙角光柱辉光宽度(cm)", ClampMin = "4.0", ClampMax = "200.0", Units = "cm", EditCondition = "WallHeightCm > 0 && bEnableCornerBeams", EditConditionHides))
+	/** 多边形墙角垂直光柱辉光半宽（cm，物理厘米尺度不受单边长度拉伸影响；支持街道尺度 20~100cm 至城市级电子围栏 300~5000cm） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Polygon|Wall", meta = (DisplayName = "墙角光柱辉光宽度(cm)", ClampMin = "4.0", ClampMax = "5000.0", UIMax = "500.0", Units = "cm", EditCondition = "WallHeightCm > 0 && bEnableCornerBeams", EditConditionHides))
 	float CornerBeamWidthCm = 32.0f;
 
 	/** 可选自定义围墙材质（留空按 WallStyle 加载内置示例材质；也可直接指定项目任意边界材质如 MapBorderCollection 实例） */
@@ -823,8 +823,10 @@ struct RUNTIMEVECTORDRAWING_API FRVDMeshData
 	TArray<int32> Triangles;
 	TArray<FVector> Normals;
 	TArray<FVector2D> UVs;
-	/** 可选第二套 UV 通道（多边形围墙用于精确编码距前后真实拐角的物理距离 cm，驱动纯材质墙角光柱） */
+	/** 可选第二套 UV 通道（多边形围墙编码拐角物理距离；条带编码 UV1.x=全线进度[0,1], UV1.y=距最近拐点距离cm） */
 	TArray<FVector2D> UV1;
+	/** 可选第三套 UV 通道（条带编码 UV2.x=到合并外轮廓真实边界的归一化欧氏距离[0=外沿,1=中轴], UV2.y=1.0+箭头推进度[0..1]，0表示未启用） */
+	TArray<FVector2D> UV2;
 	TArray<FLinearColor> VertexColors;
 	TArray<FProcMeshTangent> Tangents;
 
@@ -846,6 +848,7 @@ struct RUNTIMEVECTORDRAWING_API FRVDMeshData
 		Normals.Reset();
 		UVs.Reset();
 		UV1.Reset();
+		UV2.Reset();
 		VertexColors.Reset();
 		Tangents.Reset();
 		InputPointCount = 0;

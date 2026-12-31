@@ -12,6 +12,10 @@ namespace RVDGeometryInternal
 {
 	using namespace UE::Geometry;
 
+	// UE 5.3 UProceduralMeshComponent 默认 bUseFullPrecisionUVs = false（FP16 最大 65504.0，超界编码为 +Inf）。
+	// 所有写入 UV1 的物理距离统一钳位至 25000cm，确保任意千米级场景零 +Inf/NaN 且完整覆盖 5000cm 光柱的 3.8x 衰减包络。
+	constexpr double MaxSafeHalfFloatDistCm = 25000.0;
+
 	static EPolygonOffsetJoinType ConvertJoinType(const ERVDRibbonJoinType InJoin)
 	{
 		switch (InJoin)
@@ -423,6 +427,7 @@ namespace RVDGeometryInternal
 			return;
 		}
 		const bool bHasUV1 = (InOutMeshData.UV1.Num() == InOutMeshData.Vertices.Num());
+		const bool bHasUV2 = (InOutMeshData.UV2.Num() == InOutMeshData.Vertices.Num());
 		const int32 BottomBaseVertIdx = InOutMeshData.Vertices.Num();
 		InOutMeshData.Vertices.Reserve(BottomBaseVertIdx + NumTopVerts);
 		InOutMeshData.Normals.Reserve(BottomBaseVertIdx + NumTopVerts);
@@ -430,6 +435,10 @@ namespace RVDGeometryInternal
 		if (bHasUV1)
 		{
 			InOutMeshData.UV1.Reserve(BottomBaseVertIdx + NumTopVerts);
+		}
+		if (bHasUV2)
+		{
+			InOutMeshData.UV2.Reserve(BottomBaseVertIdx + NumTopVerts);
 		}
 		InOutMeshData.VertexColors.Reserve(BottomBaseVertIdx + NumTopVerts);
 		InOutMeshData.Tangents.Reserve(BottomBaseVertIdx + NumTopVerts);
@@ -448,6 +457,11 @@ namespace RVDGeometryInternal
 			{
 				const FVector2D CopyUV1 = InOutMeshData.UV1[TopBaseVertIdx + v];
 				InOutMeshData.UV1.Add(CopyUV1);
+			}
+			if (bHasUV2)
+			{
+				const FVector2D CopyUV2 = InOutMeshData.UV2[TopBaseVertIdx + v];
+				InOutMeshData.UV2.Add(CopyUV2);
 			}
 			InOutMeshData.VertexColors.Add(CopyColor);
 			InOutMeshData.Tangents.Add(CopyTangent);
@@ -884,11 +898,14 @@ namespace RVDGeometryInternal
 		TConstArrayView<double> SegTrimEndCm,
 		const double HalfWidthCm,
 		const double MaxSubdivStepCm,
+		TConstArrayView<FVector2d> ExtraInteriorPoints,
 		TArray<FVector2d>& OutVertices,
-		TArray<FIndex3i>& OutTriangles)
+		TArray<FIndex3i>& OutTriangles,
+		bool& bOutUsedEnhancedInterior)
 	{
 		OutVertices.Reset();
 		OutTriangles.Reset();
+		bOutUsedEnhancedInterior = false;
 
 		const double ExpectedArea = ComputeGeneralPolygonNetArea(GeneralPoly);
 		if (ExpectedArea <= 1.0)
@@ -1030,7 +1047,7 @@ namespace RVDGeometryInternal
 			}
 		}
 
-		// 2) 沿每段直道有效区间注入中心线脊柱点（确保箭头尖顶 V=0.5 严格钉在中心线上不偏移）
+		// 2) 沿每段直道有效区间注入中心线脊柱点（确保中轴 V=0.5 与 UV2.x=1.0 精确顶起，防止极短直道内部塌缩）
 		const int32 NumPts = Cache.Points2D.Num();
 		const int32 NumSegs = Cache.bClosed ? NumPts : (NumPts - 1);
 		const double SafeStep = FMath::Max(25.0, MaxSubdivStepCm);
@@ -1041,23 +1058,85 @@ namespace RVDGeometryInternal
 			const double SegLen = FVector2d::Distance(A, B);
 			const double TrimS = SegTrimStartCm.IsValidIndex(s) ? SegTrimStartCm[s] : 0.0;
 			const double TrimE = SegTrimEndCm.IsValidIndex(s) ? SegTrimEndCm[s] : 0.0;
-			const double UsableStart = TrimS + SafeStep * 0.35;
-			const double UsableEnd = SegLen - TrimE - SafeStep * 0.35;
-			if (UsableEnd <= UsableStart)
+			const double EdgePad = FMath::Min(SafeStep * 0.35, HalfWidthCm * 0.65);
+			const double UsableStart = TrimS + EdgePad;
+			const double UsableEnd = SegLen - TrimE - EdgePad;
+			const FVector2d Dir = (B - A) / FMath::Max(1e-4, SegLen);
+
+			if (UsableEnd > UsableStart)
 			{
-				continue;
+				const int32 Steps = FMath::Clamp(FMath::CeilToInt((UsableEnd - UsableStart) / SafeStep), 1, 96);
+				for (int32 i = 0; i <= Steps; ++i)
+				{
+					const double Dist = FMath::Lerp(UsableStart, UsableEnd, static_cast<double>(i) / static_cast<double>(Steps));
+					const FVector2d SpinePt = A + Dir * Dist;
+					if (IsPointSafeInterior(SpinePt))
+					{
+						CDT.Vertices.Add(SpinePt);
+					}
+				}
+			}
+			else if (SegLen > TrimS + TrimE + 4.0)
+			{
+				const FVector2d MidPt = A + Dir * ((TrimS + (SegLen - TrimE)) * 0.5);
+				if (IsPointSafeInterior(MidPt))
+				{
+					CDT.Vertices.Add(MidPt);
+				}
+			}
+		}
+
+		// 2.2) 为平切起端（以及无箭头时的平切末端）补充贴近端帽的安全内点，保证 UV2.x 外轮廓距离场呈规整矩形无三角凸起
+		if (!Cache.bClosed && NumPts >= 2)
+		{
+			const double StartSegLen = FVector2d::Distance(Cache.Points2D[0], Cache.Points2D[1]);
+			if (StartSegLen > HalfWidthCm * 0.6)
+			{
+				const FVector2d StartDir = (Cache.Points2D[1] - Cache.Points2D[0]) / StartSegLen;
+				const FVector2d StartLeft(-StartDir.Y, StartDir.X);
+				const FVector2d StartAnchors[3] = {
+					Cache.Points2D[0] + StartDir * (HalfWidthCm * 0.28),
+					Cache.Points2D[0] + StartDir * (HalfWidthCm * 0.32) + StartLeft * (HalfWidthCm * 0.45),
+					Cache.Points2D[0] + StartDir * (HalfWidthCm * 0.32) - StartLeft * (HalfWidthCm * 0.45)
+				};
+				for (const FVector2d& Pt : StartAnchors)
+				{
+					if (IsPointSafeInterior(Pt))
+					{
+						CDT.Vertices.Add(Pt);
+					}
+				}
 			}
 
-			const FVector2d Dir = (B - A) / FMath::Max(1e-4, SegLen);
-			const int32 Steps = FMath::Clamp(FMath::CeilToInt((UsableEnd - UsableStart) / SafeStep), 1, 96);
-			for (int32 i = 0; i <= Steps; ++i)
+			if (ExtraInteriorPoints.IsEmpty())
 			{
-				const double Dist = FMath::Lerp(UsableStart, UsableEnd, static_cast<double>(i) / static_cast<double>(Steps));
-				const FVector2d SpinePt = A + Dir * Dist;
-				if (IsPointSafeInterior(SpinePt))
+				const double EndSegLen = FVector2d::Distance(Cache.Points2D[NumPts - 2], Cache.Points2D[NumPts - 1]);
+				if (EndSegLen > HalfWidthCm * 0.6)
 				{
-					CDT.Vertices.Add(SpinePt);
+					const FVector2d EndDir = (Cache.Points2D[NumPts - 1] - Cache.Points2D[NumPts - 2]) / EndSegLen;
+					const FVector2d EndLeft(-EndDir.Y, EndDir.X);
+					const FVector2d EndAnchors[3] = {
+						Cache.Points2D[NumPts - 1] - EndDir * (HalfWidthCm * 0.28),
+						Cache.Points2D[NumPts - 1] - EndDir * (HalfWidthCm * 0.32) + EndLeft * (HalfWidthCm * 0.45),
+						Cache.Points2D[NumPts - 1] - EndDir * (HalfWidthCm * 0.32) - EndLeft * (HalfWidthCm * 0.45)
+					};
+					for (const FVector2d& Pt : EndAnchors)
+					{
+						if (IsPointSafeInterior(Pt))
+						{
+							CDT.Vertices.Add(Pt);
+						}
+					}
 				}
+			}
+		}
+
+		// 2.5) 注入末端箭头腹心对称骨架点（确保箭头与燕尾双翼内部三角形对称饱满、UV2 外轮廓距离场平滑无奇点）
+		for (const FVector2d& ExtraPt : ExtraInteriorPoints)
+		{
+			if (IsPointSafeInterior(ExtraPt))
+			{
+				CDT.Vertices.Add(ExtraPt);
 			}
 		}
 
@@ -1083,12 +1162,14 @@ namespace RVDGeometryInternal
 			{
 				OutVertices = MoveTemp(CDT.Vertices);
 				OutTriangles = MoveTemp(CDT.Triangles);
+				bOutUsedEnhancedInterior = true;
 				return true;
 			}
 		}
 
 		// 极端复杂退化几何兜底：回退标准 UE ConstrainedDelaunayTriangulateWithVertices，100% 保证零丢面
 		OutTriangles = ConstrainedDelaunayTriangulateWithVertices<double>(GeneralPoly, OutVertices);
+		bOutUsedEnhancedInterior = false;
 		return (OutVertices.Num() >= 3 && !OutTriangles.IsEmpty());
 	}
 
@@ -1664,7 +1745,9 @@ namespace RVDGeometryInternal
 			{
 				BestSq = FMath::Min(BestSq, FVector::DistSquared(Pt, A));
 			}
-			return (BestSq < 1e20) ? static_cast<float>(FMath::Sqrt(BestSq)) : 99999.0f;
+			return (BestSq < 1e20)
+				? static_cast<float>(FMath::Min(FMath::Sqrt(BestSq), RVDGeometryInternal::MaxSafeHalfFloatDistCm))
+				: static_cast<float>(RVDGeometryInternal::MaxSafeHalfFloatDistCm);
 		};
 
 		OutMeshData.Vertices.Reserve(NumSegs * 4 + 8);
@@ -1848,7 +1931,9 @@ namespace RVDGeometryInternal
 			{
 				BestSq = FMath::Min(BestSq, FVector::DistSquared(Pt, A));
 			}
-			return (BestSq < 1e20) ? static_cast<float>(FMath::Sqrt(BestSq)) : 99999.0f;
+			return (BestSq < 1e20)
+				? static_cast<float>(FMath::Min(FMath::Sqrt(BestSq), RVDGeometryInternal::MaxSafeHalfFloatDistCm))
+				: static_cast<float>(RVDGeometryInternal::MaxSafeHalfFloatDistCm);
 		};
 
 		const int32 RingVertCount = bClosedLoop ? (N + 1) : N;
@@ -1933,6 +2018,10 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_BuildRibbonMesh);
 
 	using namespace UE::Geometry;
+
+	// UE 5.3 UProceduralMeshComponent 默认 bUseFullPrecisionUVs = false（FP16 最大 65504.0，超界编码为 +Inf）。
+	// 所有写入 UV1 的物理距离统一钳位至 25000cm，确保任意千米级场景零 +Inf/NaN 且完整覆盖 5000cm 光柱的 3.8x 衰减包络。
+	constexpr double MaxSafeHalfFloatDistCm = 25000.0;
 	using namespace RVDGeometryInternal;
 
 	OutMeshData.Reset();
@@ -2079,9 +2168,18 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 		return false;
 	}
 
+	// 末端一体化箭头预处理（记录箭头局部坐标系供 UV2 轮廓距离场与腹心骨架点注入使用）
 	TArray<FVector2d> OffsetInputPath2D = ProjectionCache.Points2D;
 	bool bBuildEndArrow = Style.bEnableEndArrowHead && !bIsClosedLoop;
 	FGeneralPolygon2d ArrowHeadPolygon;
+	FVector2d ArrowTip2D = FVector2d::ZeroVector;
+	FVector2d ArrowBaseCenter2D = FVector2d::ZeroVector;
+	FVector2d ArrowTailDir2D = FVector2d::UnitX();
+	FVector2d ArrowLeft2D = FVector2d::UnitY();
+	double ArrowLenCm = 0.0;
+	double ArrowHalfWCm = 0.0;
+	double EffectiveArrowShaftTrimCm = 0.0;
+	TArray<FVector2d> ArrowInteriorSkeletonPts;
 
 	if (bBuildEndArrow)
 	{
@@ -2102,9 +2200,17 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 				}
 			}
 
+			// 严格解析保连通公式：在所有合法 ArrowWidthRatio 下均保证 NotchDepth < ShaftPenetrationFromBase < MaxSafeShaftX，
+			// 使主干末端扎实越过燕尾凹口进入箭头腹腔（零物理三角缝隙），同时不顶破箭头前斜边
+			const double MaxSafeShaftX = ArrowLen * FMath::Clamp(1.0 - (HalfWidth / FMath::Max(HalfWidth * 1.05, ArrowHalfW)), 0.08, 0.80);
+			const double NotchDepth = FMath::Min(ArrowLen * 0.24, MaxSafeShaftX * 0.65);
+			const double ShaftPenetrationFromBase = FMath::Lerp(NotchDepth, MaxSafeShaftX, 0.45);
+			const double ShaftTrimLen = Style.bSwallowtailArrowBase
+				? FMath::Clamp(ArrowLen - ShaftPenetrationFromBase, ArrowLen * 0.35, ArrowLen * 0.90)
+				: FMath::Clamp(ArrowLen - FMath::Min(ArrowLen * 0.14, MaxSafeShaftX * 0.50), ArrowLen * 0.45, ArrowLen * 0.92);
+
 			TArray<FVector2d> TrimmedPath2D;
-			const double TrimRatio = Style.bSwallowtailArrowBase ? 0.64 : 0.72;
-			if (!TailDir2D.IsNearlyZero() && TrimPolylineTail2D(ProjectionCache.Points2D, ArrowLen * TrimRatio, TrimmedPath2D))
+			if (!TailDir2D.IsNearlyZero() && TrimPolylineTail2D(ProjectionCache.Points2D, ShaftTrimLen, TrimmedPath2D))
 			{
 				OffsetInputPath2D = MoveTemp(TrimmedPath2D);
 
@@ -2113,8 +2219,7 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 				TArray<FVector2d> ArrowVerts;
 				if (Style.bSwallowtailArrowBase)
 				{
-					// 燕尾箭头（4 顶点非凸轮廓，底边向内深邃凹进 34%，两翼凌厉向后张开，与空心双描边材质绝配）
-					const FVector2d NotchCenter = BaseCenter + TailDir2D * (ArrowLen * 0.34);
+					const FVector2d NotchCenter = BaseCenter + TailDir2D * NotchDepth;
 					ArrowVerts.Reserve(4);
 					ArrowVerts.Add(Tip2D);
 					ArrowVerts.Add(BaseCenter + Left2D * ArrowHalfW);
@@ -2135,6 +2240,26 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 					ArrowOuter.Reverse();
 				}
 				ArrowHeadPolygon = FGeneralPolygon2d(ArrowOuter);
+
+				ArrowTip2D = Tip2D;
+				ArrowBaseCenter2D = BaseCenter;
+				ArrowTailDir2D = TailDir2D;
+				ArrowLeft2D = Left2D;
+				ArrowLenCm = ArrowLen;
+				ArrowHalfWCm = ArrowHalfW;
+				EffectiveArrowShaftTrimCm = ShaftTrimLen;
+
+				// 注入对称的箭头腹心与双翼骨架点，确保箭头内部三角网对称、UV2 外轮廓 SDF 光滑无奇点
+				const double SpineStartFrac = Style.bSwallowtailArrowBase ? FMath::Max(0.32, (NotchDepth / ArrowLen) + 0.12) : 0.16;
+				const double SpineFracs[4] = { SpineStartFrac, 0.50, 0.66, 0.80 };
+				for (const double Frac : SpineFracs)
+				{
+					ArrowInteriorSkeletonPts.Add(BaseCenter + TailDir2D * (ArrowLen * Frac));
+				}
+				const double WingAlong = ArrowLen * (Style.bSwallowtailArrowBase ? 0.26 : 0.20);
+				const double WingLat = ArrowHalfW * 0.46;
+				ArrowInteriorSkeletonPts.Add(BaseCenter + TailDir2D * WingAlong + Left2D * WingLat);
+				ArrowInteriorSkeletonPts.Add(BaseCenter + TailDir2D * WingAlong - Left2D * WingLat);
 			}
 			else
 			{
@@ -2187,9 +2312,7 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 	}
 
 	const bool bUseFlowAlignedUV = (Style.UVMode != ERVDUVMode::PlanarXY);
-	const double EndArrowTrimLenCm = bBuildEndArrow
-		? FMath::Max(HalfWidth * 1.2, static_cast<double>(Style.WidthCm) * static_cast<double>(Style.ArrowLengthRatio)) * 0.72
-		: 0.0;
+	const double EndArrowTrimLenCm = bBuildEndArrow ? EffectiveArrowShaftTrimCm : 0.0;
 
 	TArray<FRibbonCornerSector> CornerSectors;
 	TArray<double> SegTrimStartCm;
@@ -2307,6 +2430,7 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 
 		TArray<FVector2d> TriVerts2D;
 		TArray<FIndex3i> Tris;
+		bool bUsedEnhancedInterior = false;
 		if (bUseFlowAlignedUV)
 		{
 			if (!TriangulateRibbonPolygonEnhanced(
@@ -2317,8 +2441,10 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 				SegTrimEndCm,
 				HalfWidth,
 				FMath::Max(32.0, EffectiveSubdivLenCm),
+				ArrowInteriorSkeletonPts,
 				TriVerts2D,
-				Tris))
+				Tris,
+				bUsedEnhancedInterior))
 			{
 				continue;
 			}
@@ -2341,6 +2467,67 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 			BaseProj[v] = ProjectionCache.Project2DPoint(TriVerts2D[v]);
 		}
 
+		// 预计算 UV2 通道：UV2.x = 到合并后外轮廓/孔洞真实边界的归一化欧氏距离（外边严格=0.0, 主干中轴=1.0），
+		// UV2.y = 1.0 + 末端箭头区域推进度[0..1]（0.0 表示退化网格未启用 UV2，Shader 无缝降级）
+		TArray<FVector2D> BaseUV2;
+		BaseUV2.SetNum(NumPolyVerts);
+		if (bUsedEnhancedInterior)
+		{
+			TArray<TPair<FVector2d, FVector2d>> BoundarySegs;
+			auto AppendRingSegs = [&BoundarySegs](const FPolygon2d& Ring)
+			{
+				const int32 RN = Ring.VertexCount();
+				if (RN < 2) return;
+				BoundarySegs.Reserve(BoundarySegs.Num() + RN);
+				for (int32 i = 0; i < RN; ++i)
+				{
+					BoundarySegs.Emplace(Ring[i], Ring[(i + 1) % RN]);
+				}
+			};
+			AppendRingSegs(GeneralPoly.GetOuter());
+			for (const FPolygon2d& Hole : GeneralPoly.GetHoles())
+			{
+				AppendRingSegs(Hole);
+			}
+
+			for (int32 v = 0; v < NumPolyVerts; ++v)
+			{
+				const FVector2d& V2 = TriVerts2D[v];
+				double MinEdgeDistSq = TNumericLimits<double>::Max();
+				for (const TPair<FVector2d, FVector2d>& Edge : BoundarySegs)
+				{
+					MinEdgeDistSq = FMath::Min(MinEdgeDistSq, PointToSegmentDistSq2D(V2, Edge.Key, Edge.Value));
+				}
+				const float EdgeDistNorm = (MinEdgeDistSq < 1e20)
+					? static_cast<float>(FMath::Clamp(FMath::Sqrt(MinEdgeDistSq) / FMath::Max(1.0, HalfWidth), 0.0, 1.8))
+					: 1.0f;
+
+				float ArrowProg = 0.0f;
+				if (bBuildEndArrow && ArrowLenCm > 1.0)
+				{
+					const FVector2d RelArrow = V2 - ArrowBaseCenter2D;
+					const double AlongArrow = FVector2d::DotProduct(RelArrow, ArrowTailDir2D);
+					const double LatArrow = FMath::Abs(FVector2d::DotProduct(RelArrow, ArrowLeft2D));
+					const double NearEndThreshold = FMath::Max(0.0, ProjectionCache.TotalArcLength2D - ArrowLenCm * 1.32);
+					if (BaseProj[v].ArcLengthCm >= NearEndThreshold
+						&& AlongArrow >= -HalfWidth * 0.12
+						&& AlongArrow <= ArrowLenCm + 8.0
+						&& LatArrow <= ArrowHalfWCm + 10.0)
+					{
+						ArrowProg = static_cast<float>(FMath::Clamp((AlongArrow + HalfWidth * 0.06) / (ArrowLenCm + HalfWidth * 0.06), 0.0, 1.0));
+					}
+				}
+				BaseUV2[v] = FVector2D(EdgeDistNorm, 1.0f + ArrowProg);
+			}
+		}
+		else
+		{
+			for (int32 v = 0; v < NumPolyVerts; ++v)
+			{
+				BaseUV2[v] = FVector2D(0.0f, 0.0f);
+			}
+		}
+
 		const int32 TopBaseVertIdx = OutMeshData.Vertices.Num();
 		const int32 TopBaseTriIdx = OutMeshData.Triangles.Num();
 		const int32 Mult = Style.bGenerateBottomFace ? 2 : 1;
@@ -2349,6 +2536,7 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 		OutMeshData.Normals.Reserve(OutMeshData.Normals.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.UVs.Reserve(OutMeshData.UVs.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.UV1.Reserve(OutMeshData.UV1.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
+		OutMeshData.UV2.Reserve(OutMeshData.UV2.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.VertexColors.Reserve(OutMeshData.VertexColors.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.Tangents.Reserve(OutMeshData.Tangents.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.Triangles.Reserve(OutMeshData.Triangles.Num() + Tris.Num() * 3 * Mult);
@@ -2377,7 +2565,9 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 			{
 				MinAnchorDistSq = FMath::Min(MinAnchorDistSq, FVector2d::DistSquared(V2, Anchor2D));
 			}
-			const float DistToAnchorCm = (MinAnchorDistSq < 1e20) ? static_cast<float>(FMath::Sqrt(MinAnchorDistSq)) : 99999.0f;
+			const float DistToAnchorCm = (MinAnchorDistSq < 1e20)
+				? static_cast<float>(FMath::Min(FMath::Sqrt(MinAnchorDistSq), RVDGeometryInternal::MaxSafeHalfFloatDistCm))
+				: static_cast<float>(RVDGeometryInternal::MaxSafeHalfFloatDistCm);
 			const float ClampedProg = FMath::Clamp(ProgressAlpha, 0.0f, 1.0f);
 
 			OutMeshData.Vertices.Add(FVector(V2.X, V2.Y, BP.HeightZ));
@@ -2386,6 +2576,8 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 			OutMeshData.UVs.Add(UV);
 			// UV1.x = 沿全线归一化进度 [0,1]（驱动起止渐隐与彗星单向巡航），UV1.y = 距最近真实拐角/起止点物理距离(cm)
 			OutMeshData.UV1.Add(FVector2D(ClampedProg, DistToAnchorCm));
+			// UV2.x = 到外轮廓真实边界的归一化欧氏距离（外边=0, 中轴=1），UV2.y = 1.0 + 箭头区推进度[0..1]
+			OutMeshData.UV2.Add(BaseUV2[OrigIdx]);
 			OutMeshData.VertexColors.Add(FRVDGeometryBuilder::EvaluateRibbonColorAtProgress(Style, ClampedProg));
 			DedupeVertMap.Add(Key, NewIdx);
 			return NewIdx;
@@ -2841,6 +3033,10 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_BuildPolygonMesh);
 
 	using namespace UE::Geometry;
+
+	// UE 5.3 UProceduralMeshComponent 默认 bUseFullPrecisionUVs = false（FP16 最大 65504.0，超界编码为 +Inf）。
+	// 所有写入 UV1 的物理距离统一钳位至 25000cm，确保任意千米级场景零 +Inf/NaN 且完整覆盖 5000cm 光柱的 3.8x 衰减包络。
+	constexpr double MaxSafeHalfFloatDistCm = 25000.0;
 	using namespace RVDGeometryInternal;
 
 	OutFillMeshData.Reset();
@@ -3094,13 +3290,20 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 			}
 
 			double AccumPerim = 0.0;
-			OutOptionalWallMeshData->Vertices.Reserve(OutOptionalWallMeshData->Vertices.Num() + N * 4);
-			OutOptionalWallMeshData->Normals.Reserve(OutOptionalWallMeshData->Normals.Num() + N * 4);
-			OutOptionalWallMeshData->UVs.Reserve(OutOptionalWallMeshData->UVs.Num() + N * 4);
-			OutOptionalWallMeshData->UV1.Reserve(OutOptionalWallMeshData->UV1.Num() + N * 4);
-			OutOptionalWallMeshData->VertexColors.Reserve(OutOptionalWallMeshData->VertexColors.Num() + N * 4);
-			OutOptionalWallMeshData->Tangents.Reserve(OutOptionalWallMeshData->Tangents.Num() + N * 4);
-			OutOptionalWallMeshData->Triangles.Reserve(OutOptionalWallMeshData->Triangles.Num() + N * 6);
+			// 拐角保真分带宽度（严格 <= MaxSafeHalfFloatDistCm=25000cm，确保 FP16 零溢出且完整覆盖最大 5000cm 光柱的 3.8x 衰减区）
+			// 常规街道边（<=2500cm）仍保持 1 个 Quad；千米级长边自动拆成最多 3 个子 Quad（起角带 + 平坦中段 + 终角带），C0 连续零拉伸零泛白
+			const double CornerStripSpanCm = FMath::Clamp(
+				FMath::Max(static_cast<double>(Style.CornerBeamWidthCm) * 5.0, 2500.0),
+				2500.0,
+				MaxSafeHalfFloatDistCm);
+
+			OutOptionalWallMeshData->Vertices.Reserve(OutOptionalWallMeshData->Vertices.Num() + N * 12);
+			OutOptionalWallMeshData->Normals.Reserve(OutOptionalWallMeshData->Normals.Num() + N * 12);
+			OutOptionalWallMeshData->UVs.Reserve(OutOptionalWallMeshData->UVs.Num() + N * 12);
+			OutOptionalWallMeshData->UV1.Reserve(OutOptionalWallMeshData->UV1.Num() + N * 12);
+			OutOptionalWallMeshData->VertexColors.Reserve(OutOptionalWallMeshData->VertexColors.Num() + N * 12);
+			OutOptionalWallMeshData->Tangents.Reserve(OutOptionalWallMeshData->Tangents.Num() + N * 12);
+			OutOptionalWallMeshData->Triangles.Reserve(OutOptionalWallMeshData->Triangles.Num() + N * 18);
 
 			for (int32 i = 0; i < N; ++i)
 			{
@@ -3117,82 +3320,140 @@ bool FRVDGeometryBuilder::BuildPolygonMesh(
 				const double ZA = (BoundaryCache.ZSpan > 1.0) ? BoundaryCache.Project2DPoint(A2).HeightZ : BoundaryCache.AvgZ;
 				const double ZB = (BoundaryCache.ZSpan > 1.0) ? BoundaryCache.Project2DPoint(B2).HeightZ : BoundaryCache.AvgZ;
 
-				const FVector BotA(A2.X, A2.Y, ZA);
-				const FVector BotB(B2.X, B2.Y, ZB);
-				const FVector TopA(A2.X, A2.Y, ZA + WallH);
-				const FVector TopB(B2.X, B2.Y, ZB + WallH);
-
-				const FVector EdgeDir3D = (BotB - BotA).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
+				const FVector EdgeDir3D = (FVector(B2.X, B2.Y, ZB) - FVector(A2.X, A2.Y, ZA)).GetSafeNormal(UE_SMALL_NUMBER, FVector::ForwardVector);
 				const FVector OutNormal = FVector(Edge2D.Y, -Edge2D.X, 0.0).GetSafeNormal(UE_SMALL_NUMBER, FVector::RightVector);
 				const FProcMeshTangent WallTan(EdgeDir3D, false);
 
-				const float U0 = static_cast<float>(AccumPerim / SafeTileCm);
-				const float U1 = static_cast<float>((AccumPerim + SegLen) / SafeTileCm);
-				AccumPerim += SegLen;
-
-				// UV1.x = 距前真实拐角物理距离(cm), UV1.y = 距后真实拐角物理距离(cm)
-				const float CornerLeftAtA = static_cast<float>(DistFromPrevCorner[i]);
-				const float CornerRightAtA = static_cast<float>(SegLen + DistToNextCorner[NextIdx]);
-				const float CornerLeftAtB = static_cast<float>(DistFromPrevCorner[i] + SegLen);
-				const float CornerRightAtB = static_cast<float>(DistToNextCorner[NextIdx]);
-
-				const int32 Base = OutOptionalWallMeshData->Vertices.Num();
-				OutOptionalWallMeshData->Vertices.Add(BotA); // Base + 0
-				OutOptionalWallMeshData->Vertices.Add(BotB); // Base + 1
-				OutOptionalWallMeshData->Vertices.Add(TopB); // Base + 2
-				OutOptionalWallMeshData->Vertices.Add(TopA); // Base + 3
-
-				OutOptionalWallMeshData->Normals.Add(OutNormal);
-				OutOptionalWallMeshData->Normals.Add(OutNormal);
-				OutOptionalWallMeshData->Normals.Add(OutNormal);
-				OutOptionalWallMeshData->Normals.Add(OutNormal);
-
-				OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 0.0f));
-				OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 0.0f));
-				OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 1.0f));
-				OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 1.0f));
-
-				OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtA, CornerRightAtA));
-				OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtB, CornerRightAtB));
-				OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtB, CornerRightAtB));
-				OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtA, CornerRightAtA));
-
-				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
-				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
-				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
-				OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
-
-				OutOptionalWallMeshData->Tangents.Add(WallTan);
-				OutOptionalWallMeshData->Tangents.Add(WallTan);
-				OutOptionalWallMeshData->Tangents.Add(WallTan);
-				OutOptionalWallMeshData->Tangents.Add(WallTan);
-
-				// UE ProceduralMesh 左手系正面法线 = Cross(V2 - V0, V1 - V0)
-				// 验证：若 Edge = (+1,0,0)，OutNormal = (0,-1,0)，V0=BotA, V1=BotB(+X), V2=TopB(+X,+Z):
-				// Cross(V2-V0, V1-V0) = (+1,0,+1) x (+1,0,0) = (0,+1,0) 反了 -> 所以 (BotA, TopB, BotB) 的 Cross = (0,-1,0) = OutNormal！
-				auto EmitOutwardTri = [&](const int32 IA, const int32 IB, const int32 IC)
+				// 超大周长（如 500km 围栏）防止 UV0.x 超过 FP16 范围：按偶数倍 2048 周期折返，兼容 1.5/2.5/4.5/8.5 等全部纹样倍率
+				if ((AccumPerim / SafeTileCm) > 16384.0)
 				{
-					const FVector& P0 = OutOptionalWallMeshData->Vertices[IA];
-					const FVector& P1 = OutOptionalWallMeshData->Vertices[IB];
-					const FVector& P2 = OutOptionalWallMeshData->Vertices[IC];
-					const FVector FrontN = FVector::CrossProduct(P2 - P0, P1 - P0);
-					if (FVector::DotProduct(FrontN, OutNormal) >= 0.0)
+					AccumPerim = FMath::Fmod(AccumPerim, SafeTileCm * 2048.0);
+				}
+
+				const double DPrevAtA = DistFromPrevCorner[i];
+				const double DNextAtB = DistToNextCorner[NextIdx];
+
+				TArray<double, TInlineAllocator<4>> Stations;
+				Stations.Add(0.0);
+				Stations.Add(SegLen);
+				const double SplitLeft = CornerStripSpanCm - DPrevAtA;
+				if (SplitLeft > 1.0 && SplitLeft < SegLen - 1.0)
+				{
+					Stations.Add(SplitLeft);
+				}
+				const double SplitRight = SegLen - (CornerStripSpanCm - DNextAtB);
+				if (SplitRight > 1.0 && SplitRight < SegLen - 1.0)
+				{
+					Stations.Add(SplitRight);
+				}
+				Stations.Sort();
+
+				TArray<double, TInlineAllocator<4>> CleanStations;
+				for (const double S : Stations)
+				{
+					if (CleanStations.IsEmpty() || (S - CleanStations.Last()) > 1.0)
 					{
-						OutOptionalWallMeshData->Triangles.Add(IA);
-						OutOptionalWallMeshData->Triangles.Add(IB);
-						OutOptionalWallMeshData->Triangles.Add(IC);
+						CleanStations.Add(S);
 					}
 					else
 					{
-						OutOptionalWallMeshData->Triangles.Add(IA);
-						OutOptionalWallMeshData->Triangles.Add(IC);
-						OutOptionalWallMeshData->Triangles.Add(IB);
+						CleanStations.Last() = S;
 					}
-				};
+				}
 
-				EmitOutwardTri(Base + 0, Base + 2, Base + 1);
-				EmitOutwardTri(Base + 0, Base + 3, Base + 2);
-				OutOptionalWallMeshData->TriangulatedAreaCm2 += SegLen * WallH;
+				for (int32 SubIdx = 0; SubIdx + 1 < CleanStations.Num(); ++SubIdx)
+				{
+					const double S0 = CleanStations[SubIdx];
+					const double S1 = CleanStations[SubIdx + 1];
+					const double SubLen = S1 - S0;
+					if (SubLen <= 1e-3)
+					{
+						continue;
+					}
+
+					const double Alpha0 = S0 / SegLen;
+					const double Alpha1 = S1 / SegLen;
+					const FVector2d SubA2 = FMath::Lerp(A2, B2, Alpha0);
+					const FVector2d SubB2 = FMath::Lerp(A2, B2, Alpha1);
+					const double SubZA = FMath::Lerp(ZA, ZB, Alpha0);
+					const double SubZB = FMath::Lerp(ZA, ZB, Alpha1);
+
+					const FVector BotA(SubA2.X, SubA2.Y, SubZA);
+					const FVector BotB(SubB2.X, SubB2.Y, SubZB);
+					const FVector TopA(SubA2.X, SubA2.Y, SubZA + WallH);
+					const FVector TopB(SubB2.X, SubB2.Y, SubZB + WallH);
+
+					// 若单个超长中段 UV0.x 跨度逼近 FP16 安全上限，仅做单子段起点安全取值
+					const double SubUStartRaw = (AccumPerim + S0) / SafeTileCm;
+					const double SubUOffset = (SubUStartRaw > 24576.0) ? (FMath::FloorToDouble(SubUStartRaw / 2048.0) * 2048.0) : 0.0;
+					const float U0 = static_cast<float>(SubUStartRaw - SubUOffset);
+					const float U1 = static_cast<float>(((AccumPerim + S1) / SafeTileCm) - SubUOffset);
+
+					// UV1.x = 距前真实拐角物理距离(cm), UV1.y = 距后真实拐角物理距离(cm)，严格 C0 连续且 <= CornerStripSpanCm
+					const float CornerLeftAtA = static_cast<float>(FMath::Min(DPrevAtA + S0, CornerStripSpanCm));
+					const float CornerRightAtA = static_cast<float>(FMath::Min((SegLen - S0) + DNextAtB, CornerStripSpanCm));
+					const float CornerLeftAtB = static_cast<float>(FMath::Min(DPrevAtA + S1, CornerStripSpanCm));
+					const float CornerRightAtB = static_cast<float>(FMath::Min((SegLen - S1) + DNextAtB, CornerStripSpanCm));
+
+					const int32 Base = OutOptionalWallMeshData->Vertices.Num();
+					OutOptionalWallMeshData->Vertices.Add(BotA); // Base + 0
+					OutOptionalWallMeshData->Vertices.Add(BotB); // Base + 1
+					OutOptionalWallMeshData->Vertices.Add(TopB); // Base + 2
+					OutOptionalWallMeshData->Vertices.Add(TopA); // Base + 3
+
+					OutOptionalWallMeshData->Normals.Add(OutNormal);
+					OutOptionalWallMeshData->Normals.Add(OutNormal);
+					OutOptionalWallMeshData->Normals.Add(OutNormal);
+					OutOptionalWallMeshData->Normals.Add(OutNormal);
+
+					OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 0.0f));
+					OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 0.0f));
+					OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 1.0f));
+					OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 1.0f));
+
+					OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtA, CornerRightAtA));
+					OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtB, CornerRightAtB));
+					OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtB, CornerRightAtB));
+					OutOptionalWallMeshData->UV1.Add(FVector2D(CornerLeftAtA, CornerRightAtA));
+
+					OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
+					OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
+					OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
+					OutOptionalWallMeshData->VertexColors.Add(Style.WallColor);
+
+					OutOptionalWallMeshData->Tangents.Add(WallTan);
+					OutOptionalWallMeshData->Tangents.Add(WallTan);
+					OutOptionalWallMeshData->Tangents.Add(WallTan);
+					OutOptionalWallMeshData->Tangents.Add(WallTan);
+
+					// UE ProceduralMesh 左手系正面法线 = Cross(V2 - V0, V1 - V0)
+					// 验证：若 Edge = (+1,0,0)，OutNormal = (0,-1,0)，V0=BotA, V1=BotB(+X), V2=TopB(+X,+Z):
+					// Cross(V2-V0, V1-V0) = (+1,0,+1) x (+1,0,0) = (0,+1,0) 反了 -> 所以 (BotA, TopB, BotB) 的 Cross = (0,-1,0) = OutNormal！
+					auto EmitOutwardTri = [&](const int32 IA, const int32 IB, const int32 IC)
+					{
+						const FVector& P0 = OutOptionalWallMeshData->Vertices[IA];
+						const FVector& P1 = OutOptionalWallMeshData->Vertices[IB];
+						const FVector& P2 = OutOptionalWallMeshData->Vertices[IC];
+						const FVector FrontN = FVector::CrossProduct(P2 - P0, P1 - P0);
+						if (FVector::DotProduct(FrontN, OutNormal) >= 0.0)
+						{
+							OutOptionalWallMeshData->Triangles.Add(IA);
+							OutOptionalWallMeshData->Triangles.Add(IB);
+							OutOptionalWallMeshData->Triangles.Add(IC);
+						}
+						else
+						{
+							OutOptionalWallMeshData->Triangles.Add(IA);
+							OutOptionalWallMeshData->Triangles.Add(IC);
+							OutOptionalWallMeshData->Triangles.Add(IB);
+						}
+					};
+
+					EmitOutwardTri(Base + 0, Base + 2, Base + 1);
+					EmitOutwardTri(Base + 0, Base + 3, Base + 2);
+					OutOptionalWallMeshData->TriangulatedAreaCm2 += SubLen * WallH;
+				}
+				AccumPerim += SegLen;
 			}
 			OutOptionalWallMeshData->PerimeterOrLengthCm += AccumPerim;
 		};
@@ -3552,8 +3813,8 @@ bool FRVDGeometryBuilder::BuildCircleEllipseMesh(
 				OutOptionalWallMeshData->UVs.Add(FVector2D(U1, 1.0f));
 				OutOptionalWallMeshData->UVs.Add(FVector2D(U0, 1.0f));
 
-				// 平滑圆形/椭圆曲面墙体无尖锐拐角，UV1 写入大值确保绝不误触发多边形拐角光柱
-				static const FVector2D NoCornerDistUV1(99999.0f, 99999.0f);
+				// 平滑圆形/椭圆曲面墙体无尖锐拐角，UV1 写入 FP16 安全大值（<=25000cm，杜绝 >65504 溢出成 +Inf）确保绝不误触发多边形拐角光柱
+				static const FVector2D NoCornerDistUV1(25000.0f, 25000.0f);
 				OutOptionalWallMeshData->UV1.Add(NoCornerDistUV1);
 				OutOptionalWallMeshData->UV1.Add(NoCornerDistUV1);
 				OutOptionalWallMeshData->UV1.Add(NoCornerDistUV1);

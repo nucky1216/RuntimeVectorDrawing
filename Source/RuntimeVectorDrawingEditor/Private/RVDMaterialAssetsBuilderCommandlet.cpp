@@ -175,6 +175,8 @@ namespace RVDMatBuilderInternal
 		TexCoord->CoordinateIndex = 0;
 		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -900, -20);
 		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTextureCoordinate* TexCoord2 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -900, 30);
+		TexCoord2->CoordinateIndex = 2;
 		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -900, 80);
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
 
@@ -204,6 +206,7 @@ namespace RVDMatBuilderInternal
 		PatternCustom->Inputs.Empty();
 		AddCustomInput(PatternCustom, TEXT("UV"), TexCoord);
 		AddCustomInput(PatternCustom, TEXT("UV1"), TexCoord1);
+		AddCustomInput(PatternCustom, TEXT("UV2"), TexCoord2);
 		AddCustomInput(PatternCustom, TEXT("Time"), TimeNode);
 		AddCustomInput(PatternCustom, TEXT("AnimSpeed"), AnimSpeedParam);
 		AddCustomInput(PatternCustom, TEXT("ScaleUV"), ScaleUVParam);
@@ -214,6 +217,10 @@ namespace RVDMatBuilderInternal
 		AddCustomInput(PatternCustom, TEXT("EndFadeRatio"), EndFadeRatioParam);
 		AddCustomInput(PatternCustom, TEXT("BaseRGB"), BaseTintMul);
 		PatternCustom->Code = TEXT(
+			"float hasUV2 = step(0.5, UV2.y);\n"
+			"float edgeDist = (hasUV2 > 0.5) ? max(UV2.x, 0.0) : (1.0 - abs(UV.y - 0.5) * 2.0);\n"
+			"float arrowProg = (hasUV2 > 0.5) ? saturate(UV2.y - 1.0) : 0.0;\n"
+			"float inArrow = smoothstep(0.02, 0.16, arrowProg);\n"
 			"float uScaled = UV.x * max(ScaleUV, 0.05);\n"
 			"float u = uScaled - Time * AnimSpeed;\n"
 			"float vCenter = abs(UV.y - 0.5) * 2.0;\n"
@@ -265,6 +272,16 @@ namespace RVDMatBuilderInternal
 			"    float coreSoft = 1.0 - smoothstep(0.74, 0.96, vCenter);\n"
 			"    alphaMask = saturate((0.74 * coreSoft + rimSoft * 0.35) * edgeFeather);\n"
 			"    outRGB = lerp(baseCol, brightCol, rimSoft * 0.55) * 0.96;\n"
+			"}\n"
+			"if (inArrow > 0.001)\n"
+			"{\n"
+			"    float arrowOuterFeather = smoothstep(0.0, max(0.08, fwidth(edgeDist) * 1.5), edgeDist);\n"
+			"    float arrowRim = (1.0 - smoothstep(0.05, 0.20, edgeDist)) * arrowOuterFeather;\n"
+			"    float arrowSweep = 0.5 + 0.5 * sin(arrowProg * 3.8 - Time * AnimSpeed * 4.2);\n"
+			"    float arrowBodyAlpha = saturate((0.52 + 0.22 * arrowSweep + arrowRim * 0.44) * arrowOuterFeather);\n"
+			"    float3 arrowBodyRGB = lerp(baseCol, brightCol, saturate(arrowRim * 0.85 + arrowSweep * 0.28 + arrowProg * 0.18)) * (0.98 + arrowRim * 0.28);\n"
+			"    outRGB = lerp(outRGB, arrowBodyRGB, inArrow);\n"
+			"    alphaMask = lerp(alphaMask, arrowBodyAlpha, inArrow);\n"
 			"}\n"
 			"return float4(outRGB, saturate(alphaMask * endFade));\n"
 		);
@@ -554,15 +571,20 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionScalarParameter* CornerBeamWidthParam = AddScalarParam(Mat, TEXT("CornerBeamWidthCm"), DefaultCornerBeamWidthCm, -700, 590);
 
 		// 公共多边形拐角垂直光柱尾段：
-		// - UV1.x / UV1.y 存储像素沿墙面距前后真实拐角的物理距离(cm)，圆形平滑墙体自动写为 99999cm 屏蔽；
-		// - 在每个真实拐角折点拉出锐利白青核心光丝 + 柔和垂直辉光晕，自底边直通顶边并柔和渐隐。
+		// - UV1.x / UV1.y 存储像素沿墙面距前后真实拐角的物理距离(cm)，圆形平滑墙体与长边中段已钳位至 <=25000cm（严格 FP16 安全）；
+		// - 增加 isfinite 保护、物理半宽上限钳位与远景能量守恒衰减，彻底杜绝千米级城市俯视时 fwidth 膨胀导致整墙泛白。
 		const FString CornerBeamTailCode = TEXT(
-			"float dCorner = min(max(UV1.x, 0.0), max(UV1.y, 0.0));\n"
-			"float beamW = max(CornerBeamWidthCm, 4.0);\n"
+			"float u1x = isfinite(UV1.x) ? max(UV1.x, 0.0) : 25000.0;\n"
+			"float u1y = isfinite(UV1.y) ? max(UV1.y, 0.0) : 25000.0;\n"
+			"float dCorner = min(u1x, u1y);\n"
+			"float beamW = clamp(CornerBeamWidthCm, 4.0, 5000.0);\n"
 			"float beamStr = max(CornerBeamStrength, 0.0);\n"
-			"float pxCm = max(fwidth(dCorner), 0.35);\n"
-			"float coreHalfW = max(beamW * 0.068, pxCm * 1.12);\n"
-			"float cornerCore = 1.0 - smoothstep(coreHalfW * 0.28, coreHalfW * 1.55, dCorner);\n"
+			"float rawPxCm = fwidth(dCorner);\n"
+			"rawPxCm = isfinite(rawPxCm) ? rawPxCm : 0.35;\n"
+			"float pxCm = clamp(rawPxCm, 0.35, beamW * 0.90);\n"
+			"float coreHalfW = min(max(beamW * 0.068, pxCm * 0.95), beamW * 0.55);\n"
+			"float farAtten = lerp(0.38, 1.0, saturate((beamW * 2.2) / max(rawPxCm, beamW * 0.40)));\n"
+			"float cornerCore = (1.0 - smoothstep(coreHalfW * 0.28, coreHalfW * 1.45, dCorner)) * farAtten;\n"
 			"float cornerHalo = exp(-dCorner / (beamW * 0.88)) * (1.0 - smoothstep(beamW * 2.2, beamW * 3.8, dCorner));\n"
 			"float beamVCore = lerp(0.46, 1.0, pow(max(1.0 - h, 0.001), 0.58));\n"
 			"float beamVHalo = pow(max(1.0 - h, 0.001), 1.05);\n"
@@ -915,13 +937,18 @@ namespace RVDMatBuilderInternal
 			"float specGapCarve = (1.0 - cellBox) * eqRegion * specDetail * specStr;\n"
 			"// 3) 上沿之上大面积隐形薄雾 (midH .. 1.0)，让主体清晰在 midH 细白线收口\n"
 			"float aboveMist = (1.0 - smoothstep(midH, min(1.0, midH + 0.24), h)) * (1.0 - belowMid) * (0.10 + bg * 0.14);\n"
-			"// 4) 刺破上沿直插天际的拐角光针 + 柔光柱晕 (仅在多边形真实拐角 UV1 归零处)\n"
-			"float dCorner = min(max(UV1.x, 0.0), max(UV1.y, 0.0));\n"
-			"float beamW = max(CornerBeamWidthCm, 6.0);\n"
+			"// 4) 刺破上沿直插天际的拐角光针 + 柔光柱晕 (仅在多边形真实拐角 UV1 归零处，含 FP16 Inf/NaN 保护与远景防弥散)\n"
+			"float u1x = isfinite(UV1.x) ? max(UV1.x, 0.0) : 25000.0;\n"
+			"float u1y = isfinite(UV1.y) ? max(UV1.y, 0.0) : 25000.0;\n"
+			"float dCorner = min(u1x, u1y);\n"
+			"float beamW = clamp(CornerBeamWidthCm, 6.0, 5000.0);\n"
 			"float beamStr = max(CornerBeamStrength, 0.0);\n"
-			"float pxCm = max(fwidth(dCorner), 0.30);\n"
-			"float needleHalfW = max(beamW * 0.048, pxCm * 1.15);\n"
-			"float cornerNeedle = 1.0 - smoothstep(needleHalfW * 0.25, needleHalfW * 1.55, dCorner);\n"
+			"float rawPxCm = fwidth(dCorner);\n"
+			"rawPxCm = isfinite(rawPxCm) ? rawPxCm : 0.30;\n"
+			"float pxCm = clamp(rawPxCm, 0.30, beamW * 0.90);\n"
+			"float needleHalfW = min(max(beamW * 0.048, pxCm * 0.95), beamW * 0.55);\n"
+			"float farAtten = lerp(0.38, 1.0, saturate((beamW * 2.2) / max(rawPxCm, beamW * 0.40)));\n"
+			"float cornerNeedle = (1.0 - smoothstep(needleHalfW * 0.25, needleHalfW * 1.45, dCorner)) * farAtten;\n"
 			"float needleVFade = (1.0 - smoothstep(0.68, 0.995, h)) * lerp(1.0, 0.62, smoothstep(0.0, 0.85, h));\n"
 			"float crossSpark = (1.0 - smoothstep(0.0, 0.045, abs(h - midH))) * cornerNeedle * 0.55;\n"
 			"float cornerPlume = exp(-dCorner / (beamW * 0.88)) * (1.0 - smoothstep(beamW * 2.2, beamW * 3.8, dCorner));\n"
@@ -977,6 +1004,9 @@ namespace RVDMatBuilderInternal
 		Mat->TwoSided = true;
 
 		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
+		TexCoord->CoordinateIndex = 0;
+		UMaterialExpressionTextureCoordinate* TexCoord2 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 60);
+		TexCoord2->CoordinateIndex = 2;
 		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
 
@@ -991,27 +1021,38 @@ namespace RVDMatBuilderInternal
 		CustomNode->OutputType = CMOT_Float4;
 		CustomNode->Inputs.Empty();
 		AddCustomInput(CustomNode, TEXT("UV"), TexCoord);
+		AddCustomInput(CustomNode, TEXT("UV2"), TexCoord2);
 		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
 		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
 		AddCustomInput(CustomNode, TEXT("ScaleUV"), ScaleUVParam);
 		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
 		AddCustomInput(CustomNode, TEXT("TintColor"), ColorParam);
 		CustomNode->Code = TEXT(
+			"float hasUV2 = step(0.5, UV2.y);\n"
+			"float edgeDist = (hasUV2 > 0.5) ? max(UV2.x, 0.0) : (1.0 - abs(saturate(UV.y) - 0.5) * 2.0);\n"
+			"float arrowProg = (hasUV2 > 0.5) ? saturate(UV2.y - 1.0) : 0.0;\n"
+			"float inArrow = smoothstep(0.02, 0.16, arrowProg);\n"
 			"float v = saturate(UV.y);\n"
 			"float centerDist = abs(v - 0.5) * 2.0;\n"
-			"float edgeSoft = 1.0 - smoothstep(0.84, 1.0, centerDist);\n"
+			"float edgeSoft = (hasUV2 > 0.5) ? smoothstep(0.0, 0.08, edgeDist) : (1.0 - smoothstep(0.84, 1.0, centerDist));\n"
 			"float coreLaser = 1.0 - smoothstep(0.08, 0.24, centerDist);\n"
-			"float sideRails = (1.0 - smoothstep(0.04, 0.11, abs(centerDist - 0.78))) * 0.82;\n"
+			"float sideRails = (hasUV2 > 0.5)\n"
+			"    ? ((1.0 - smoothstep(0.035, 0.10, abs(edgeDist - 0.14))) * 0.88)\n"
+			"    : ((1.0 - smoothstep(0.04, 0.11, abs(centerDist - 0.78))) * 0.82);\n"
+			"float arrowCore = smoothstep(0.24, 0.72, edgeDist) * (0.75 + 0.45 * arrowProg);\n"
+			"float effCore = lerp(coreLaser, saturate(max(coreLaser * 0.45, arrowCore)), inArrow);\n"
 			"float uScaled = UV.x * max(ScaleUV, 0.1);\n"
 			"float uDeriv = fwidth(uScaled);\n"
 			"float detailW = 1.0 - smoothstep(0.14, 0.45, uDeriv);\n"
 			"float pulsePhase = frac(uScaled - Time * AnimSpeed);\n"
 			"float pulseNode = smoothstep(0.0, 0.14, pulsePhase) * (1.0 - smoothstep(0.14, 0.42, pulsePhase)) * detailW;\n"
+			"float arrowWave = 0.5 + 0.5 * sin(arrowProg * 4.5 - Time * AnimSpeed * 4.8);\n"
+			"float effPulse = lerp(pulseNode, arrowWave * 0.65, inArrow);\n"
 			"float3 baseCol = BaseColor.rgb * TintColor.rgb;\n"
-			"float3 hotCore = lerp(baseCol, float3(0.88, 0.98, 1.0), 0.72);\n"
-			"float hiMask = saturate(coreLaser * (0.65 + pulseNode * 0.35) + sideRails * 0.55);\n"
-			"float3 outRGB = lerp(baseCol * 0.82, hotCore, hiMask);\n"
-			"float alpha = saturate((0.24 + coreLaser * 0.72 + sideRails * 0.62 + pulseNode * coreLaser * 0.25) * edgeSoft);\n"
+			"float3 hotCore = lerp(baseCol, float3(0.88, 0.98, 1.0), 0.76);\n"
+			"float hiMask = saturate(effCore * (0.65 + effPulse * 0.35) + sideRails * 0.68);\n"
+			"float3 outRGB = lerp(baseCol * 0.82, hotCore, hiMask) * (1.0 + inArrow * sideRails * 0.22);\n"
+			"float alpha = saturate((0.24 + effCore * 0.72 + sideRails * 0.68 + effPulse * effCore * 0.25) * edgeSoft);\n"
 			"return float4(outRGB, alpha);\n"
 		);
 
@@ -1049,6 +1090,9 @@ namespace RVDMatBuilderInternal
 		Mat->TwoSided = true;
 
 		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 0);
+		TexCoord->CoordinateIndex = 0;
+		UMaterialExpressionTextureCoordinate* TexCoord2 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -940, 60);
+		TexCoord2->CoordinateIndex = 2;
 		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -940, 120);
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
 
@@ -1063,16 +1107,23 @@ namespace RVDMatBuilderInternal
 		CustomNode->OutputType = CMOT_Float4;
 		CustomNode->Inputs.Empty();
 		AddCustomInput(CustomNode, TEXT("UV"), TexCoord);
+		AddCustomInput(CustomNode, TEXT("UV2"), TexCoord2);
 		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
 		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
 		AddCustomInput(CustomNode, TEXT("ScaleUV"), ScaleUVParam);
 		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
 		AddCustomInput(CustomNode, TEXT("TintColor"), ColorParam);
 		CustomNode->Code = TEXT(
+			"float hasUV2 = step(0.5, UV2.y);\n"
+			"float edgeDist = (hasUV2 > 0.5) ? max(UV2.x, 0.0) : (1.0 - abs(saturate(UV.y) - 0.5) * 2.0);\n"
+			"float arrowProg = (hasUV2 > 0.5) ? saturate(UV2.y - 1.0) : 0.0;\n"
+			"float inArrow = smoothstep(0.02, 0.16, arrowProg);\n"
 			"float v = saturate(UV.y);\n"
 			"float centerDist = abs(v - 0.5) * 2.0;\n"
-			"float edgeClip = 1.0 - smoothstep(0.90, 1.0, centerDist);\n"
-			"float borderRim = (1.0 - smoothstep(0.03, 0.09, abs(centerDist - 0.86))) * 0.9;\n"
+			"float edgeClip = (hasUV2 > 0.5) ? smoothstep(0.0, 0.06, edgeDist) : (1.0 - smoothstep(0.90, 1.0, centerDist));\n"
+			"float borderRim = (hasUV2 > 0.5)\n"
+			"    ? ((1.0 - smoothstep(0.03, 0.11, abs(edgeDist - 0.11))) * 0.92)\n"
+			"    : ((1.0 - smoothstep(0.03, 0.09, abs(centerDist - 0.86))) * 0.9);\n"
 			"float uScaled = UV.x * 1.45 * max(ScaleUV, 0.1);\n"
 			"float uDeriv = fwidth(uScaled);\n"
 			"float detailW = 1.0 - smoothstep(0.14, 0.44, uDeriv);\n"
@@ -1080,11 +1131,13 @@ namespace RVDMatBuilderInternal
 			"float bar1 = smoothstep(0.06, 0.13, chevPhase) * (1.0 - smoothstep(0.28, 0.35, chevPhase));\n"
 			"float bar2 = smoothstep(0.46, 0.53, chevPhase) * (1.0 - smoothstep(0.68, 0.75, chevPhase));\n"
 			"float chev = lerp(0.45, saturate(bar1 + bar2), detailW);\n"
+			"float arrowPulseFill = 0.58 + 0.34 * (0.5 + 0.5 * sin(arrowProg * 4.0 - Time * AnimSpeed * 4.2));\n"
+			"float effChev = lerp(chev, arrowPulseFill, inArrow);\n"
 			"float3 baseCol = BaseColor.rgb * TintColor.rgb;\n"
 			"float3 darkCol = baseCol * 0.35;\n"
-			"float3 hiCol = lerp(baseCol, float3(1.0, 0.94, 0.76), 0.42);\n"
-			"float3 outRGB = lerp(darkCol, hiCol, saturate(chev + borderRim * 0.85));\n"
-			"float alpha = saturate((0.46 + chev * 0.46 + borderRim * 0.50) * edgeClip);\n"
+			"float3 hiCol = lerp(baseCol, float3(1.0, 0.94, 0.76), 0.48);\n"
+			"float3 outRGB = lerp(darkCol, hiCol, saturate(effChev + borderRim * 0.88));\n"
+			"float alpha = saturate((0.46 + effChev * 0.46 + borderRim * 0.52) * edgeClip);\n"
 			"return float4(outRGB, alpha);\n"
 		);
 
@@ -1128,7 +1181,8 @@ namespace RVDMatBuilderInternal
 		const float DefaultDashRatio = 0.52f,
 		const float DefaultEndFadeRatio = 0.0f,
 		const float DefaultNodeRadiusCm = 36.0f,
-		const bool bBindCapMarks = false)
+		const bool bBindCapMarks = false,
+		const bool bBindUV2 = false)
 	{
 		UPackage* Pkg = nullptr;
 		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
@@ -1138,6 +1192,13 @@ namespace RVDMatBuilderInternal
 		TexCoord0->CoordinateIndex = 0;
 		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -960, 30);
 		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTextureCoordinate* TexCoord2 = bBindUV2
+			? AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -960, 75)
+			: nullptr;
+		if (TexCoord2)
+		{
+			TexCoord2->CoordinateIndex = 2;
+		}
 		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -960, 120);
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -340);
 
@@ -1160,6 +1221,10 @@ namespace RVDMatBuilderInternal
 		CustomNode->Inputs.Empty();
 		AddCustomInput(CustomNode, TEXT("UV"), TexCoord0);
 		AddCustomInput(CustomNode, TEXT("UV1"), TexCoord1);
+		if (TexCoord2)
+		{
+			AddCustomInput(CustomNode, TEXT("UV2"), TexCoord2);
+		}
 		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
 		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
 		AddCustomInput(CustomNode, TEXT("ScaleUV"), ScaleUVParam);
@@ -1207,7 +1272,9 @@ namespace RVDMatBuilderInternal
 	static bool BuildRibbonNeonGlowMaterial(const FString& AssetName)
 	{
 		const TCHAR* Code = TEXT(
-			"float centerDist = abs(saturate(UV.y) - 0.5) * 2.0;\n"
+			"float hasUV2 = step(0.5, UV2.y);\n"
+			"float edgeDist = (hasUV2 > 0.5) ? max(UV2.x, 0.0) : (1.0 - abs(saturate(UV.y) - 0.5) * 2.0);\n"
+			"float centerDist = (hasUV2 > 0.5) ? saturate(1.0 - edgeDist) : (abs(saturate(UV.y) - 0.5) * 2.0);\n"
 			"float prog = saturate(UV1.x);\n"
 			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
 			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
@@ -1223,7 +1290,7 @@ namespace RVDMatBuilderInternal
 			"float alpha = saturate((core * 0.96 + innerGlow * 0.72 + outerAura) * endFade);\n"
 			"return float4(outRGB, alpha);\n"
 		);
-		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_NeonGlowCore"), Code, 1.32f, 0.94f, 0.65f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_NeonGlowCore"), Code, 1.32f, 0.94f, 0.65f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f, false, true);
 	}
 
 	/**
@@ -1327,14 +1394,29 @@ namespace RVDMatBuilderInternal
 			"float dotMask = 1.0 - smoothstep(-aa, aa, dDot);\n"
 			"float shapeMask = saturate(dashMask + dotMask);\n"
 			"float halo = (exp(-max(dDash, 0.0) * 4.5) + exp(-max(dDot, 0.0) * 4.5)) * 0.36 * (1.0 - smoothstep(0.75, 1.0, abs(v)));\n"
+			"float hasUV2 = step(0.5, UV2.y);\n"
+			"float edgeDist = (hasUV2 > 0.5) ? max(UV2.x, 0.0) : (1.0 - abs(saturate(UV.y) - 0.5) * 2.0);\n"
+			"float arrowProg = (hasUV2 > 0.5) ? saturate(UV2.y - 1.0) : 0.0;\n"
+			"float inArrow = smoothstep(0.02, 0.16, arrowProg);\n"
 			"float farBand = (1.0 - smoothstep(0.18, 0.45, abs(v))) * 0.58;\n"
 			"float finalMask = lerp(farBand, saturate(shapeMask + halo), detailW);\n"
 			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
 			"float3 hotCore = lerp(baseCol, float3(1.0, 0.98, 0.94), 0.78);\n"
 			"float3 outRGB = lerp(baseCol, hotCore, saturate(shapeMask * 0.65 * detailW + 0.15)) * (0.95 + shapeMask * 0.55 * detailW);\n"
+			"if (inArrow > 0.01)\n"
+			"{\n"
+			"    float fwE = max(fwidth(edgeDist), 0.006);\n"
+			"    float aFeather = smoothstep(0.0, max(0.06, fwE * 1.4), edgeDist);\n"
+			"    float aRim = (1.0 - smoothstep(0.10, 0.24 + fwE, edgeDist)) * aFeather;\n"
+			"    float aFill = smoothstep(0.12, 0.34, edgeDist) * (0.48 + 0.22 * (0.5 + 0.5 * sin(arrowProg * 4.0 - Time * AnimSpeed * 4.2)));\n"
+			"    float aMask = saturate(max(aRim, aFill));\n"
+			"    float3 aRGB = lerp(baseCol, hotCore, saturate(aRim * 0.86 + aFill * 0.22)) * (0.98 + aRim * 0.42);\n"
+			"    outRGB = lerp(outRGB, aRGB, inArrow);\n"
+			"    finalMask = lerp(finalMask, aMask, inArrow);\n"
+			"}\n"
 			"return float4(outRGB, saturate(finalMask * endFade));\n"
 		);
-		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_DashDotTactical"), Code, 1.20f, 0.94f, 0.55f, 1.0f, 0.0f, 0.55f, 0.0f, 36.0f);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_DashDotTactical"), Code, 1.20f, 0.94f, 0.55f, 1.0f, 0.0f, 0.55f, 0.0f, 36.0f, false, true);
 	}
 
 	/**
@@ -1443,6 +1525,9 @@ namespace RVDMatBuilderInternal
 	static bool BuildRibbonHollowOutlineMaterial(const FString& AssetName)
 	{
 		const TCHAR* Code = TEXT(
+			"float hasUV2 = step(0.5, UV2.y);\n"
+			"float edgeDist = max(UV2.x, 0.0);\n"
+			"float arrowProg = (hasUV2 > 0.5) ? saturate(UV2.y - 1.0) : 0.0;\n"
 			"float v = saturate(UV.y);\n"
 			"float dEdge = abs(v - 0.5);\n"
 			"float prog = saturate(UV1.x);\n"
@@ -1451,37 +1536,65 @@ namespace RVDMatBuilderInternal
 			"float fwV = max(fwidth(v), 0.004);\n"
 			"float fwU = max(fwidth(UV.x), 0.004);\n"
 			"float detailW = 1.0 - smoothstep(0.14, 0.45, fwV);\n"
-			"float railDist = abs(dEdge - 0.435);\n"
-			"float railCore = 1.0 - smoothstep(0.052, 0.052 + fwV * 1.4, railDist);\n"
-			"float railGlow = exp(-railDist * 13.0) * 0.52;\n"
-			"float innerMask = 1.0 - smoothstep(0.38, 0.44, dEdge);\n"
-			"float totalTiles = (prog > 0.002) ? (UV.x / prog) : max(UV.x, 1.0);\n"
-			"float uFromStart = UV.x;\n"
-			"float uFromEnd = max(0.0, (1.0 - prog) * totalTiles);\n"
-			"float endCapStart = (1.0 - smoothstep(0.028, 0.028 + fwU * 1.5, uFromStart)) * (1.0 - smoothstep(0.46, 0.50, dEdge));\n"
-			"float endCapEnd = (1.0 - smoothstep(0.028, 0.028 + fwU * 1.5, uFromEnd)) * (1.0 - smoothstep(0.46, 0.50, dEdge));\n"
-			"float endCap = max(endCapStart, endCapEnd);\n"
 			"float uScaled = UV.x * max(ScaleUV, 0.1);\n"
 			"float pulseWave = 0.85 + 0.32 * pow(0.5 + 0.5 * sin(uScaled * 4.2 - Time * AnimSpeed * 4.5), 3.0);\n"
-			"float centerDash = 0.0;\n"
-			"if (PatternMode >= 0.5)\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotCore = lerp(baseCol, float3(1.0, 0.99, 0.97), 0.80);\n"
+			"float outlineFinal = 0.0;\n"
+			"float hollowFill = 0.0;\n"
+			"float coreHit = 0.0;\n"
+			"float dashHit = 0.0;\n"
+			"if (hasUV2 > 0.5)\n"
 			"{\n"
-			"    float uDash = frac(uScaled * 1.4 - Time * AnimSpeed * 0.7);\n"
-			"    float dc = clamp(DashRatio, 0.15, 0.85);\n"
-			"    float seg = smoothstep(0.0, 0.06, uDash) * (1.0 - smoothstep(dc - 0.06, dc, uDash));\n"
-			"    float cLine = 1.0 - smoothstep(0.045, 0.045 + fwV * 1.5, dEdge);\n"
-			"    centerDash = seg * cLine * 0.82;\n"
+			"    // 真实外轮廓 SDF 一笔闭环：起点封口 / 两侧轨 / 圆角与尖折 / 燕尾凹槽 / 双翼斜边与箭尖全部等宽锐利发光！\n"
+			"    float fwE = max(fwidth(edgeDist), 0.006);\n"
+			"    float outlineCore = 1.0 - smoothstep(0.095, 0.095 + fwE * 1.55, edgeDist);\n"
+			"    float outlineGlow = exp(-max(edgeDist - 0.075, 0.0) * 7.8) * 0.40;\n"
+			"    float inArrow = smoothstep(0.02, 0.16, arrowProg);\n"
+			"    float innerGlass = smoothstep(0.09, 0.20, edgeDist) * (0.14 + inArrow * 0.12);\n"
+			"    if (PatternMode >= 0.5)\n"
+			"    {\n"
+			"        float uDash = frac(uScaled * 1.4 - Time * AnimSpeed * 0.7);\n"
+			"        float dc = clamp(DashRatio, 0.15, 0.85);\n"
+			"        float seg = smoothstep(0.0, 0.06, uDash) * (1.0 - smoothstep(dc - 0.06, dc, uDash));\n"
+			"        float cLine = 1.0 - smoothstep(0.045, 0.045 + fwV * 1.5, dEdge);\n"
+			"        float arrowFade = 1.0 - smoothstep(0.0, 0.22, arrowProg);\n"
+			"        dashHit = seg * cLine * 0.82 * arrowFade;\n"
+			"    }\n"
+			"    coreHit = outlineCore;\n"
+			"    hollowFill = innerGlass;\n"
+			"    outlineFinal = saturate(outlineCore + outlineGlow + dashHit);\n"
 			"}\n"
-			"float hollowFill = innerMask * 0.13;\n"
-			"float outlineFinal = saturate(max(railCore, endCap) + railGlow + centerDash);\n"
+			"else\n"
+			"{\n"
+			"    // 兼容未写入 UV2 的老网格或立式丝带\n"
+			"    float railDist = abs(dEdge - 0.435);\n"
+			"    float railCore = 1.0 - smoothstep(0.052, 0.052 + fwV * 1.4, railDist);\n"
+			"    float railGlow = exp(-railDist * 13.0) * 0.52;\n"
+			"    float innerMask = 1.0 - smoothstep(0.38, 0.44, dEdge);\n"
+			"    float totalTiles = (prog > 0.002) ? (UV.x / prog) : max(UV.x, 1.0);\n"
+			"    float uFromStart = UV.x;\n"
+			"    float uFromEnd = max(0.0, (1.0 - prog) * totalTiles);\n"
+			"    float endCapStart = (1.0 - smoothstep(0.028, 0.028 + fwU * 1.5, uFromStart)) * (1.0 - smoothstep(0.46, 0.50, dEdge));\n"
+			"    float endCapEnd = (1.0 - smoothstep(0.028, 0.028 + fwU * 1.5, uFromEnd)) * (1.0 - smoothstep(0.46, 0.50, dEdge));\n"
+			"    coreHit = max(railCore, max(endCapStart, endCapEnd));\n"
+			"    if (PatternMode >= 0.5)\n"
+			"    {\n"
+			"        float uDash = frac(uScaled * 1.4 - Time * AnimSpeed * 0.7);\n"
+			"        float dc = clamp(DashRatio, 0.15, 0.85);\n"
+			"        float seg = smoothstep(0.0, 0.06, uDash) * (1.0 - smoothstep(dc - 0.06, dc, uDash));\n"
+			"        float cLine = 1.0 - smoothstep(0.045, 0.045 + fwV * 1.5, dEdge);\n"
+			"        dashHit = seg * cLine * 0.82;\n"
+			"    }\n"
+			"    hollowFill = innerMask * 0.13;\n"
+			"    outlineFinal = saturate(coreHit + railGlow + dashHit);\n"
+			"}\n"
 			"float farBand = (1.0 - smoothstep(0.32, 0.48, dEdge)) * 0.55;\n"
 			"float alpha = saturate(lerp(farBand, saturate(outlineFinal + hollowFill), detailW) * endFade);\n"
-			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
-			"float3 hotCore = lerp(baseCol, float3(1.0, 0.99, 0.97), 0.78);\n"
-			"float3 outRGB = lerp(baseCol, hotCore, saturate(max(railCore, endCap) * 0.74 + centerDash * 0.35)) * (0.90 + max(railCore, endCap) * 0.58) * pulseWave;\n"
+			"float3 outRGB = lerp(baseCol, hotCore, saturate(coreHit * 0.78 + dashHit * 0.35)) * (0.92 + coreHit * 0.62) * pulseWave;\n"
 			"return float4(outRGB, alpha);\n"
 		);
-		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_HollowOutline"), Code, 1.28f, 0.95f, 0.55f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f, true);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_HollowOutline"), Code, 1.28f, 0.95f, 0.55f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f, true, true);
 	}
 
 	/**
@@ -1501,6 +1614,8 @@ namespace RVDMatBuilderInternal
 		TexCoord0->CoordinateIndex = 0;
 		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -980, -10);
 		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTextureCoordinate* TexCoord2 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -980, 35);
+		TexCoord2->CoordinateIndex = 2;
 		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -980, 80);
 		// UE 5.3 中 UMaterialExpressionSceneDepth 未标 ENGINE_API/MinimalAPI，通过 UClass 反射安全创建原生节点避免 LNK2019
 		UClass* SceneDepthClass = FindObject<UClass>(nullptr, TEXT("/Script/Engine.MaterialExpressionSceneDepth"));
@@ -1534,6 +1649,7 @@ namespace RVDMatBuilderInternal
 		CustomNode->Inputs.Empty();
 		AddCustomInput(CustomNode, TEXT("UV"), TexCoord0);
 		AddCustomInput(CustomNode, TEXT("UV1"), TexCoord1);
+		AddCustomInput(CustomNode, TEXT("UV2"), TexCoord2);
 		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
 		AddCustomInput(CustomNode, TEXT("SceneD"), SceneDepthNode);
 		AddCustomInput(CustomNode, TEXT("PixelD"), PixelDepthNode);
@@ -1548,8 +1664,12 @@ namespace RVDMatBuilderInternal
 		AddCustomInput(CustomNode, TEXT("TintColor"), TintColorParam);
 		AddCustomInput(CustomNode, TEXT("OccludedColor"), OccludedColorParam);
 		CustomNode->Code = TEXT(
+			"float hasUV2 = step(0.5, UV2.y);\n"
+			"float edgeDist = (hasUV2 > 0.5) ? max(UV2.x, 0.0) : (1.0 - abs(saturate(UV.y) - 0.5) * 2.0);\n"
+			"float arrowProg = (hasUV2 > 0.5) ? saturate(UV2.y - 1.0) : 0.0;\n"
+			"float inArrow = smoothstep(0.02, 0.16, arrowProg);\n"
 			"float v = saturate(UV.y);\n"
-			"float centerDist = abs(v - 0.5) * 2.0;\n"
+			"float centerDist = (hasUV2 > 0.5) ? saturate(1.0 - edgeDist) : (abs(v - 0.5) * 2.0);\n"
 			"float prog = saturate(UV1.x);\n"
 			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
 			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
@@ -1559,20 +1679,23 @@ namespace RVDMatBuilderInternal
 			"float fwU = max(fwidth(uScaled), 0.004);\n"
 			"float fwV = max(fwidth(v), 0.004);\n"
 			"float detailW = 1.0 - smoothstep(0.18, 0.55, fwU);\n"
-			"float visCore = 1.0 - smoothstep(0.24, 0.56, centerDist);\n"
-			"float visEdge = (1.0 - smoothstep(0.05, 0.14, abs(centerDist - 0.72))) * 0.55;\n"
+			"float visCore = 1.0 - smoothstep(0.24, 0.58, centerDist);\n"
+			"float visEdge = (hasUV2 > 0.5)\n"
+			"    ? ((1.0 - smoothstep(0.04, 0.14, abs(edgeDist - 0.14))) * 0.68)\n"
+			"    : ((1.0 - smoothstep(0.05, 0.14, abs(centerDist - 0.72))) * 0.55);\n"
 			"float visHalo = exp(-centerDist * 2.4) * (1.0 - smoothstep(0.75, 1.0, centerDist)) * 0.58;\n"
 			"float visPulse = 0.90 + 0.24 * sin(uScaled * 4.5 - Time * AnimSpeed * 4.2);\n"
 			"float visAlpha = saturate(visCore * 0.96 + visEdge + visHalo);\n"
 			"float3 visBase = max(BaseColor.rgb * TintColor.rgb, float3(0.04, 0.04, 0.04));\n"
-			"float3 visHot = lerp(visBase, float3(1.0, 0.98, 0.94), 0.76);\n"
-			"float3 visRGB = lerp(visBase, visHot, saturate(visCore * 0.68 + visEdge * 0.35)) * (0.95 + visCore * 0.45) * visPulse;\n"
+			"float3 visHot = lerp(visBase, float3(1.0, 0.98, 0.94), 0.78);\n"
+			"float3 visRGB = lerp(visBase, visHot, saturate(visCore * 0.68 + visEdge * 0.48)) * (0.95 + visCore * 0.45 + inArrow * visEdge * 0.28) * visPulse;\n"
 			"float uDash = frac(uScaled * 2.2 - Time * AnimSpeed * 0.95);\n"
 			"float dc = clamp(DashRatio, 0.22, 0.78);\n"
 			"float dashAA = max(0.035, fwU * 2.2);\n"
 			"float dashSeg = smoothstep(0.0, dashAA, uDash) * (1.0 - smoothstep(dc - dashAA, dc, uDash));\n"
 			"float occBand = 1.0 - smoothstep(0.32, 0.58 + fwV, centerDist);\n"
-			"float occMask = lerp(occBand * 0.52, dashSeg * occBand, detailW);\n"
+			"float occArrowRim = (1.0 - smoothstep(0.06, 0.20, edgeDist)) * smoothstep(0.0, 0.06, edgeDist);\n"
+			"float occMask = lerp(lerp(occBand * 0.52, dashSeg * occBand, detailW), saturate(max(occArrowRim * 0.95, occBand * 0.52)), inArrow);\n"
 			"float occGlow = exp(-centerDist * 2.6) * (1.0 - smoothstep(0.72, 1.0, centerDist)) * lerp(0.28, dashSeg * 0.42, detailW);\n"
 			"float occAlpha = saturate((occMask * 0.90 + occGlow) * 0.88);\n"
 			"float3 occBase = max(OccludedColor.rgb, float3(0.04, 0.04, 0.04));\n"
