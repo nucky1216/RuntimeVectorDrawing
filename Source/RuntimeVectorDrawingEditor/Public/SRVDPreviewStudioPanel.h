@@ -44,6 +44,7 @@ private:
 	FReply OnSpawnOrFocusPOIClicked();
 	FReply OnApplyPresetClicked(ERVDEditorShapePreset Preset);
 	FReply OnApplyRibbonPatternClicked(ERVDRibbonPatternMode PatternMode);
+	FReply OnApplyRibbonMaterialStyleClicked(ERVDRibbonMaterialStyle MaterialStyle);
 	FReply OnApplyPolygonWallStyleClicked(ERVDPolygonWallStyle WallStyle);
 	FReply OnToggleThroughWallClicked();
 	FReply OnTogglePolygonCornerBeamsClicked();

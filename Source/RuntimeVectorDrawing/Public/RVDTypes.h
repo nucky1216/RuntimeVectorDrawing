@@ -114,6 +114,32 @@ enum class ERVDRibbonPatternMode : uint8
 	Solid       = 3 UMETA(DisplayName = "纯实线带(Solid)")
 };
 
+/** 条带内置示例材质风格（零外部贴图依赖纯程序化 HLSL；含 PathTracer 全系列风格） */
+UENUM(BlueprintType)
+enum class ERVDRibbonMaterialStyle : uint8
+{
+	/** 标准流光/虚线/圆点/实线带（M_RVD_RibbonFlow，受 PatternMode 驱动） */
+	FlowStandard         = 0 UMETA(DisplayName = "标准流光/虚线带(默认)"),
+	/** 透视穿墙流光带（M_RVD_RibbonFlow_ThroughWall，关闭深度测试穿透遮挡） */
+	ThroughWallXRay      = 1 UMETA(DisplayName = "透视穿墙流光带(ThroughWall)"),
+	/** 激光双轨核心流光带（M_RVD_RibbonFlow_LaserPulse） */
+	LaserDualRail        = 2 UMETA(DisplayName = "激光双轨核心流光带"),
+	/** 高警示双尖头警戒带（M_RVD_RibbonFlow_WarningChevron） */
+	WarningChevron       = 3 UMETA(DisplayName = "高警示双尖头警戒带"),
+	/** 霓虹高能白芯发光管（M_RVD_Ribbon_NeonGlow，参考 PathTracer 霓虹折线/圆角/斜切角发光带） */
+	NeonGlowCore         = 4 UMETA(DisplayName = "霓虹高能白芯发光带(NeonGlow)"),
+	/** 彗星能量脉冲巡航线（M_RVD_Ribbon_CometPulse，细导航底线 + 沿全线高速掠过的白青彗星光团） */
+	CometEnergyPulse     = 5 UMETA(DisplayName = "彗星脉冲能量巡航线(Comet)"),
+	/** 拐点信标串联折线（M_RVD_Ribbon_CornerNodes，参考 PathTracer CornerPointsWithLine，纯 UV1 拐点发光环+连线） */
+	CornerNodesConnector = 6 UMETA(DisplayName = "拐点信标串联折线(CornerNodes)"),
+	/** 战术长短点划线（M_RVD_Ribbon_DashDot，经典 — · — · 长胶囊划线与圆点交替流动） */
+	DashDotTactical      = 7 UMETA(DisplayName = "战术长短点划线(DashDot)"),
+	/** 空心符号阵列线（M_RVD_Ribbon_SymbolArray，由 PatternMode 切换 空心圆环○ / 空心菱形◇ / 空心方框□ / 圆珠链●） */
+	HollowSymbolTrail    = 8 UMETA(DisplayName = "空心符号阵列线(○/◇/□/●)"),
+	/** 纤细战术小箭头阵列线（M_RVD_Ribbon_SlimArrow，带箭杆纤细箭头 → / 密集迷你双箭头 »） */
+	SlimArrowTrail       = 9 UMETA(DisplayName = "纤细战术箭头阵列(→/»)")
+};
+
 /** 多边形/圆形 3D 围墙内置示例材质风格（零外部依赖纯程序化 HLSL，参考 MapBorderCollection 经典边界风格） */
 UENUM(BlueprintType)
 enum class ERVDPolygonWallStyle : uint8
@@ -184,16 +210,20 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "中心线拐角圆角半径(cm,0关闭)", ClampMin = "0.0", Units = "cm"))
 	float CornerFilletRadiusCm = 0.0f;
 
-	/** 中心折线圆角弧段细分数量 */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "中心圆角分段数", ClampMin = "2", ClampMax = "16", EditCondition = "CornerFilletRadiusCm > 0", EditConditionHides))
+	/** 中心折线圆角分段数（1 = 45°斜切倒角 ChamferedCorner；2~16 = 圆弧平滑倒角 RoundCorner） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Ribbon", meta = (DisplayName = "中心倒角分段数(1=斜切,>=2=圆弧)", ClampMin = "1", ClampMax = "16", EditCondition = "CornerFilletRadiusCm > 0", EditConditionHides))
 	int32 CornerArcSegments = 6;
 
-	/** 条带表面图案样式（流光箭头 / 矩形虚线 / 圆点线 / 纯实线） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "条带线型图案"))
+	/** 条带内置材质风格（10 套零外部贴图程序化风格，含 PathTracer 霓虹/彗星/拐点信标/点划线/空心符号阵列/细箭头阵列） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "内置条带材质风格"))
+	ERVDRibbonMaterialStyle MaterialStyle = ERVDRibbonMaterialStyle::FlowStandard;
+
+	/** 条带表面图案样式（FlowStandard 下为 流光/虚线/圆点/实线；HollowSymbolTrail 下为 圆环○/菱形◇/方框□/圆珠●；SlimArrowTrail 下为 细箭头→/迷你双箭头»） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "条带线型/符号变体"))
 	ERVDRibbonPatternMode PatternMode = ERVDRibbonPatternMode::FlowChevron;
 
-	/** 虚线/圆点占空比 [0.15..0.88]（仅 Dashed / Dotted 模式下生效） */
-	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "虚线占空比", ClampMin = "0.15", ClampMax = "0.88", EditCondition = "PatternMode == ERVDRibbonPatternMode::Dashed || PatternMode == ERVDRibbonPatternMode::Dotted", EditConditionHides))
+	/** 虚线/圆点/符号占空比 [0.15..0.88] */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "虚线/符号占空比", ClampMin = "0.15", ClampMax = "0.88", EditCondition = "PatternMode == ERVDRibbonPatternMode::Dashed || PatternMode == ERVDRibbonPatternMode::Dotted || MaterialStyle == ERVDRibbonMaterialStyle::DashDotTactical || MaterialStyle == ERVDRibbonMaterialStyle::HollowSymbolTrail", EditConditionHides))
 	float DashRatio = 0.52f;
 
 	/** 从 USplineComponent 采样时的沿线步长（cm） */
@@ -250,7 +280,15 @@ struct RUNTIMEVECTORDRAWING_API FRVDRibbonStyle
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "不透明度", ClampMin = "0.05", ClampMax = "1.0"))
 	float Opacity = 0.92f;
 
-	/** 是否使用透视穿墙版材质（参考 PathTracer ThroughWall，隔遮挡物依然可见） */
+	/** 起止端平滑渐隐占比（参考 PathTracer StartAndEndTranslucent；0 = 关闭，0.15~0.30 = 柔和首尾淡入淡出） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "起止端渐隐占比(0关闭)", ClampMin = "0.0", ClampMax = "0.45"))
+	float EndFadeRatio = 0.0f;
+
+	/** 拐点信标半径占条带半宽比例（仅 CornerNodesConnector 风格生效） */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "拐点信标尺寸比例", ClampMin = "0.15", ClampMax = "0.95", EditCondition = "MaterialStyle == ERVDRibbonMaterialStyle::CornerNodesConnector", EditConditionHides))
+	float NodeRadiusRatio = 0.42f;
+
+	/** 是否使用透视穿墙版材质（参考 PathTracer ThroughWall，隔遮挡物依然可见；等价于 MaterialStyle=ThroughWallXRay） */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "RVD|Visual", meta = (DisplayName = "启用透视穿墙显示(ThroughWall)"))
 	bool bThroughWall = false;
 

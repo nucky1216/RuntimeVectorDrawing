@@ -4,7 +4,7 @@
 >
 > 同时，插件内置基于 UE 反射与 `CustomThunk` 的**零依赖可选桥接节点**：若宿主项目已安装 `JsonLibrary`（`FJsonLibraryObject` / `FJsonLibraryList` / `FJsonLibraryValue`），或使用 UE 5.3 原生 `FJsonObjectWrapper`，抑或自定义 `USTRUCT`，均可**直接把结构体拖进蓝图引脚（或调用 C++ `SpawnFromStruct<T>`），连 `Stringify` 都不用手动连**（见 [§4.3 零依赖可选结构体自动桥接](#43-零依赖可选结构体自动桥接jsonlibrary--jsonobjectwrapper--自定义-ustruct)）。
 
-![全品类几何与 16 套内置材质全景总览](Images/overview_all_materials_and_geometries.jpg)
+![全品类几何与 22 套内置材质全景总览](Images/overview_all_materials_and_geometries.jpg)
 
 ---
 
@@ -29,7 +29,7 @@
    - [5.2 `URVDMaterialPresetLibrary`（DataTable 关键字查表换肤）](#52-urvdmaterialpresetlibrarydatatable-关键字查表换肤)
    - [5.3 `URVDVectorMeshComponent`（零额外 Actor 单组件多段渲染）](#53-urvdvectormeshcomponent零额外-actor-单组件多段渲染)
    - [5.4 `FRVDGeometryBuilder`（纯数学离屏/多线程几何构建）](#54-frvdgeometrybuilder纯数学离屏多线程几何构建)
-6. [内置 20 条材质预设 `PresetKey`、实机图鉴与关键字速查表](#6-内置-20-条材质预设-presetkey实机图鉴与关键字速查表)
+6. [内置 30 条材质预设 `PresetKey`、实机图鉴与关键字速查表](#6-内置-30-条材质预设-presetkey实机图鉴与关键字速查表)
 
 ---
 
@@ -87,9 +87,13 @@
 | `widthCm` / `width` | number | `140` | 条带总宽（cm），支持超宽急弯零折叠重构 |
 | `joinType` | string | `"Round"` / `"Square"` / `"Miter"` | 拐角衔接样式（极坐标扇区连续 UV 展开） |
 | `endType` | string | `"Butt"` / `"Round"` / `"Square"` / `"ClosedLoop"` | 起止端帽形态（`ClosedLoop` 首尾闭合） |
-| `cornerFilletRadiusCm` / `filletRadiusCm` | number | `0` | 中心折线拐角圆弧倒角半径（`>0` 生效） |
-| `patternMode` / `pattern` | string | `"FlowChevron"` / `"Dashed"` / `"Dotted"` / `"Solid"` | 内置线型（流光箭头/矩形虚线/圆点线/纯实线） |
-| `dashRatio` | number | `0.55` | 虚线/圆点占空比（`0.1 ~ 0.9`） |
+| `cornerFilletRadiusCm` / `filletRadiusCm` | number | `0` | 中心折线拐角倒角半径（`>0` 生效） |
+| `cornerArcSegments` | int | `6` | 拐角倒角分段数：**`1` = 45° 斜切角（`ChamferedCorner`）**，`2~16` = 平滑圆角（`RoundCorner`） |
+| `ribbonStyle` / `materialStyle` | string | `"FlowStandard"` | 10 套内置条带风格（`"FlowStandard"` / `"ThroughWall"` / `"Laser"` / `"Warning"` / **`"NeonGlow"`** / **`"Comet"`** / **`"CornerNodes"`** / **`"DashDot"`** / **`"HollowRing"`** / **`"SlimArrow"`**，亦支持中文如 `"霓虹"`、`"彗星"`、`"拐点"`、`"点划"`、`"圆环"`、`"小箭头"`） |
+| `patternMode` / `pattern` | string | `"FlowChevron"` / `"Dashed"` / `"Dotted"` / `"Solid"` | 线型/符号变体：`FlowStandard` 下为流光/虚线/圆点/实线；`HollowRing`（`SymbolArray`）下为 **`0=空心圆环○ / 1=空心菱形◇ / 2=空心方框□ / 3=圆珠链●`**；`SlimArrow` 下为 **`0=带杆细箭头→ / >=1=迷你双箭头»`** |
+| `dashRatio` | number | `0.55` | 虚线/圆点/符号占空比（`0.15 ~ 0.88`） |
+| `endFadeRatio` / `endFade` | number | `0.0` | 起止端柔滑渐隐占比（参考 PathTracer `StartAndEndTranslucent`，`0` 关闭，`0.15 ~ 0.30` 柔和首尾淡入淡出） |
+| `nodeRadiusRatio` | number | `0.42` | 拐点信标圆环尺寸比例（仅 `CornerNodes` 风格生效，`0.15 ~ 0.95`） |
 | `endArrow` / `enableEndArrowHead` | bool | `true` | 末端是否布尔并集一体化实心箭头 |
 | `arrowLengthRatio` / `arrowWidthRatio` | number | `1.35` / `1.65` | 箭头长宽倍率 |
 | `color` / `startColor` / `endColor` | color | 科技蓝 | 单色或起点→终点双色平滑渐变 |
@@ -100,7 +104,11 @@
 | `heightOffsetCm` | number | `5.0` | 贴地抬升防 Z-Fighting 高度 |
 | `customMaterial` | string | `""` | 自定义 UE 材质资产路径（软引用） |
 
-**完整示例：激光双轨核心流光宽条带**
+**PathTracer 风格 10 套条带全家族对比图**
+
+<img src="Images/overview_pathtracer_ribbon_styles.jpg" width="640" alt="PathTracer 10 套条带风格全家族对照" />
+
+**示例 A：激光双轨核心流光宽条带**
 
 <img src="Images/mat_03_ribbon_laser_pulse.jpg" width="480" alt="M_RVD_RibbonFlow_LaserPulse 实机效果" />
 
@@ -117,6 +125,46 @@
     "endArrow": true,
     "color": "#38BDF8FF",
     "animSpeed": 0.75
+  }
+}
+```
+
+**示例 B：拐点信标串联折线（`CornerNodes`，参考 PathTracer `CornerPointsWithLine`，纯 UV1 零额外实体）**
+
+<img src="Images/mat_19_ribbon_corner_nodes.jpg" width="480" alt="M_RVD_Ribbon_CornerNodes 实机效果" />
+
+```json
+{
+  "type": "ribbon",
+  "points": [[0, 0, 50], [320, 0, 50], [180, 280, 50], [560, 280, 50], [420, 580, 50], [780, 580, 50]],
+  "style": {
+    "ribbonStyle": "CornerNodes",
+    "widthCm": 130,
+    "nodeRadiusRatio": 0.56,
+    "endArrow": false,
+    "color": "#38F2FFFF",
+    "animSpeed": 0.80
+  }
+}
+```
+
+**示例 C：45° 斜切角霓虹折线（`NeonGlow` + `cornerArcSegments: 1`）与彗星脉冲巡航线（`Comet`）**
+
+<img src="Images/mat_17_ribbon_neon_glow.jpg" width="480" alt="M_RVD_Ribbon_NeonGlow 实机效果" />
+
+```json
+{
+  "type": "ribbon",
+  "points": [[0, 0, 50], [450, 0, 50], [350, 200, 50], [780, 200, 50]],
+  "style": {
+    "ribbonStyle": "NeonGlow",
+    "widthCm": 92,
+    "cornerFilletRadiusCm": 95,
+    "cornerArcSegments": 1,
+    "endFadeRatio": 0.12,
+    "endArrow": false,
+    "color": "#1EC8FFFF",
+    "animSpeed": 0.80
   }
 }
 ```
@@ -519,7 +567,7 @@ MeshComp->BuildCircleEllipseFromWorldCenter(Center, CircleStyle, /*Fill=*/ 6, /*
 
 ---
 
-## 6. 内置 20 条材质预设 `PresetKey`、实机图鉴与关键字速查表
+## 6. 内置 30 条材质预设 `PresetKey`、实机图鉴与关键字速查表
 
 数据表资产路径：`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`（行结构 `FRVDMaterialPresetRow`）：
 
@@ -531,6 +579,16 @@ MeshComp->BuildCircleEllipseFromWorldCenter(Center, CircleStyle, /*Fill=*/ 6, /*
 | <img src="Images/mat_02_ribbon_throughwall.jpg" width="180" alt="Ribbon_ThroughWallXRay" /> | `Ribbon_ThroughWallXRay` | 透视穿墙流光路径 | `Ribbon` | `M_RVD_RibbonFlow_ThroughWall` | `条带, 穿墙, 透视, throughwall, xray` |
 | <img src="Images/mat_03_ribbon_laser_pulse.jpg" width="180" alt="Ribbon_LaserPulse" /> | `Ribbon_LaserPulse` | 激光双轨核心流光带 | `Ribbon` | `M_RVD_RibbonFlow_LaserPulse` | `条带, 激光, 双轨, 脉冲, laser, pulse` |
 | <img src="Images/mat_04_ribbon_warning_chevron.jpg" width="180" alt="Ribbon_WarningChevron" /> | `Ribbon_WarningChevron` | 高警示双尖头警戒带 | `Ribbon` | `M_RVD_RibbonFlow_WarningChevron` | `条带, 警示, 警告, 危险, warning, hazard` |
+| <img src="Images/mat_17_ribbon_neon_glow.jpg" width="180" alt="Ribbon_NeonAmber" /> | `Ribbon_NeonAmber` | 琥珀霓虹电弧折线 | `Ribbon` | `M_RVD_Ribbon_NeonGlow` | `条带, 霓虹, 电弧, 折线, 琥珀, neon, amber` |
+| <img src="Images/mat_17_ribbon_neon_glow.jpg" width="180" alt="Ribbon_NeonElectricBlue" /> | `Ribbon_NeonElectricBlue` | 电光蓝锐角霓虹线 | `Ribbon` | `M_RVD_Ribbon_NeonGlow` | `条带, 霓虹, 电光, 电流, 蓝, neon, electric` |
+| <img src="Images/mat_17_ribbon_neon_glow.jpg" width="180" alt="Ribbon_NeonMagenta" /> | `Ribbon_NeonMagenta` | 洋红超亮霓虹流光带 | `Ribbon` | `M_RVD_Ribbon_NeonGlow` | `条带, 霓虹, 洋红, 粉紫, 高亮, neon, magenta` |
+| <img src="Images/mat_18_ribbon_comet_pulse.jpg" width="180" alt="Ribbon_StartEndFade" /> | `Ribbon_StartEndFade` | 起止渐隐丝滑导航带 | `Ribbon` | `M_RVD_RibbonFlow` | `条带, 渐隐, 淡入淡出, 丝带, fade, translucent` |
+| <img src="Images/mat_18_ribbon_comet_pulse.jpg" width="180" alt="Ribbon_CometPulse" /> | `Ribbon_CometPulse` | 彗星能量脉冲巡航线 | `Ribbon` | `M_RVD_Ribbon_CometPulse` | `条带, 彗星, 脉冲, 光团, 巡航, comet, tracer` |
+| <img src="Images/mat_19_ribbon_corner_nodes.jpg" width="180" alt="Ribbon_CornerNodes" /> | `Ribbon_CornerNodes` | 拐点信标串联折线 | `Ribbon` | `M_RVD_Ribbon_CornerNodes` | `条带, 拐点, 节点, 信标, 连线, corner, node` |
+| <img src="Images/mat_20_ribbon_dash_dot.jpg" width="180" alt="Ribbon_DashDotTactical" /> | `Ribbon_DashDotTactical` | 战术长短点划线 | `Ribbon` | `M_RVD_Ribbon_DashDot` | `条带, 点划线, 战术, 长短线, dashdot, morse` |
+| <img src="Images/mat_21_ribbon_symbol_array.jpg" width="180" alt="Ribbon_HollowRings" /> | `Ribbon_HollowRings` | 空心圆环符号阵列线 | `Ribbon` | `M_RVD_Ribbon_SymbolArray` | `条带, 圆环, 空心圆, 符号, 阵列, ring, symbol` |
+| <img src="Images/mat_21_ribbon_symbol_array.jpg" width="180" alt="Ribbon_HollowDiamonds" /> | `Ribbon_HollowDiamonds` | 空心菱形符号阵列线 | `Ribbon` | `M_RVD_Ribbon_SymbolArray` | `条带, 菱形, 方块, 符号, 阵列, diamond, square` |
+| <img src="Images/mat_22_ribbon_slim_arrow.jpg" width="180" alt="Ribbon_SlimArrows" /> | `Ribbon_SlimArrows` | 纤细战术小箭头阵列 | `Ribbon` | `M_RVD_Ribbon_SlimArrow` | `条带, 小箭头, 纤细, 箭头, 方向, slim, arrow` |
 | <img src="Images/mat_05_pipe_energy.jpg" width="180" alt="Pipe_EnergyPulse" /> | `Pipe_EnergyPulse` | 立体能量脉冲3D管道 | `Pipe` | `M_RVD_PipeEnergy` | `管道, 3D, 能量, 脉冲, pipe, tube` |
 | <img src="Images/mat_06_pipe_helix.jpg" width="180" alt="Pipe_DoubleHelix" /> | `Pipe_DoubleHelix` | 双螺旋DNA能量管道 | `Pipe` | `M_RVD_PipeEnergy_Helix` | `管道, 螺旋, DNA, 双螺旋, helix, spiral` |
 | <img src="Images/mat_07_zone_tech_grid.jpg" width="180" alt="Zone_TechGrid" /> | `Zone_TechGrid` | 洁净科技细网格区域 | `ZoneFill` | `M_RVD_PolygonZone` | `区域, 多边形, 网格, 底面, zone, grid` |

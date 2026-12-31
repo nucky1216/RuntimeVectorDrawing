@@ -124,8 +124,20 @@ bool URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(
 	switch (Preset.Category)
 	{
 	case ERVDMaterialCategory::Ribbon:
+	{
 		TargetActor->ShapeType = ERVDPrimitiveType::Ribbon;
 		TargetActor->RibbonStyle.CustomMaterial = Preset.Material;
+		const FString MatStr = Preset.Material.ToSoftObjectPath().ToString();
+		if (MatStr.Contains(TEXT("ThroughWall"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::ThroughWallXRay; }
+		else if (MatStr.Contains(TEXT("LaserPulse"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::LaserDualRail; }
+		else if (MatStr.Contains(TEXT("WarningChevron"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::WarningChevron; }
+		else if (MatStr.Contains(TEXT("NeonGlow"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::NeonGlowCore; }
+		else if (MatStr.Contains(TEXT("CometPulse"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::CometEnergyPulse; }
+		else if (MatStr.Contains(TEXT("CornerNodes"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::CornerNodesConnector; }
+		else if (MatStr.Contains(TEXT("DashDot"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::DashDotTactical; }
+		else if (MatStr.Contains(TEXT("SymbolArray"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::HollowSymbolTrail; }
+		else if (MatStr.Contains(TEXT("SlimArrow"))) { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::SlimArrowTrail; }
+		else { TargetActor->RibbonStyle.MaterialStyle = ERVDRibbonMaterialStyle::FlowStandard; }
 		if (bApplyRecommendedParams)
 		{
 			TargetActor->RibbonStyle.StartColor = Preset.RecommendedColor;
@@ -134,8 +146,10 @@ bool URVDMaterialPresetLibrary::ApplyMaterialPresetToShapeActor(
 			TargetActor->RibbonStyle.Opacity = Preset.RecommendedOpacity;
 			TargetActor->RibbonStyle.AnimSpeed = Preset.RecommendedAnimSpeed;
 			TargetActor->RibbonStyle.PatternMode = Preset.RecommendedRibbonPattern;
+			TargetActor->RibbonStyle.EndFadeRatio = Preset.PresetKey.ToString().Contains(TEXT("StartEndFade")) ? 0.22f : 0.0f;
 		}
 		break;
+	}
 
 	case ERVDMaterialCategory::Pipe:
 		TargetActor->ShapeType = ERVDPrimitiveType::Pipe;

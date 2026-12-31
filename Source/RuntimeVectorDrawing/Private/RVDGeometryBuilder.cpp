@@ -422,10 +422,15 @@ namespace RVDGeometryInternal
 		{
 			return;
 		}
+		const bool bHasUV1 = (InOutMeshData.UV1.Num() == InOutMeshData.Vertices.Num());
 		const int32 BottomBaseVertIdx = InOutMeshData.Vertices.Num();
 		InOutMeshData.Vertices.Reserve(BottomBaseVertIdx + NumTopVerts);
 		InOutMeshData.Normals.Reserve(BottomBaseVertIdx + NumTopVerts);
 		InOutMeshData.UVs.Reserve(BottomBaseVertIdx + NumTopVerts);
+		if (bHasUV1)
+		{
+			InOutMeshData.UV1.Reserve(BottomBaseVertIdx + NumTopVerts);
+		}
 		InOutMeshData.VertexColors.Reserve(BottomBaseVertIdx + NumTopVerts);
 		InOutMeshData.Tangents.Reserve(BottomBaseVertIdx + NumTopVerts);
 
@@ -439,6 +444,11 @@ namespace RVDGeometryInternal
 			InOutMeshData.Vertices.Add(CopyVert);
 			InOutMeshData.Normals.Add(-FVector::UpVector);
 			InOutMeshData.UVs.Add(CopyUV);
+			if (bHasUV1)
+			{
+				const FVector2D CopyUV1 = InOutMeshData.UV1[TopBaseVertIdx + v];
+				InOutMeshData.UV1.Add(CopyUV1);
+			}
 			InOutMeshData.VertexColors.Add(CopyColor);
 			InOutMeshData.Tangents.Add(CopyTangent);
 		}
@@ -1290,7 +1300,7 @@ void FRVDGeometryBuilder::BuildFilletedPolyline3D(
 		return;
 	}
 
-	const int32 SafeArcSegs = FMath::Clamp(CornerArcSegments, 2, 16);
+	const int32 SafeArcSegs = FMath::Clamp(CornerArcSegments, 1, 16);
 	OutFilletedPoints.Reserve(NumPts * (SafeArcSegs + 1));
 
 	if (!bClosedLoop)
@@ -1359,6 +1369,20 @@ void FRVDGeometryBuilder::BuildFilletedPolyline3D(
 		const FVector TangentPtA = CurPt + DirPrev * TrimDist;
 		const FVector TangentPtB = CurPt + DirNext * TrimDist;
 
+		// SafeArcSegs == 1 时直接连接切入点与切出点，形成精准 45° 斜切倒角（ChamferedCorner）
+		if (SafeArcSegs == 1)
+		{
+			if (OutFilletedPoints.IsEmpty() || FVector::DistSquared(OutFilletedPoints.Last(), TangentPtA) > 1.0)
+			{
+				OutFilletedPoints.Add(TangentPtA);
+			}
+			if (OutFilletedPoints.IsEmpty() || FVector::DistSquared(OutFilletedPoints.Last(), TangentPtB) > 1.0)
+			{
+				OutFilletedPoints.Add(TangentPtB);
+			}
+			continue;
+		}
+
 		// 在切平面内沿真实圆弧插值：圆心 C = CurPt + Bisector * (EffectiveRadius / sin(HalfAngle))
 		const FVector Bisector = (DirPrev + DirNext).GetSafeNormal();
 		const double SinHalf = FMath::Sin(HalfAngle);
@@ -1419,7 +1443,34 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 	TArray<FVector> CleanedPoints3D;
 	SimplifyPolylineRDP(ControlPoints, Style.SimplifyToleranceCm, CleanedPoints3D, bIsClosedLoop);
 
-	// 若启用中心折线倒圆角（CornerFilletRadiusCm > 0），先对中心线拐点做圆弧倒角，实现内外同心平滑圆角条带
+	// 在倒角前记录真实路径拐点与起止点（供 UV1.y 拐点距离通道驱动 CornerPointsWithLine 拐点信标连线材质）
+	TArray<FVector2d> RawCornerAnchors2D;
+	{
+		const int32 RawN = CleanedPoints3D.Num();
+		RawCornerAnchors2D.Reserve(RawN);
+		for (int32 i = 0; i < RawN; ++i)
+		{
+			if (!bIsClosedLoop && (i == 0 || i == RawN - 1))
+			{
+				RawCornerAnchors2D.Add(FVector2d(CleanedPoints3D[i].X, CleanedPoints3D[i].Y));
+				continue;
+			}
+			if (RawN >= 3)
+			{
+				const FVector2d Prev2D(CleanedPoints3D[(i - 1 + RawN) % RawN].X, CleanedPoints3D[(i - 1 + RawN) % RawN].Y);
+				const FVector2d Cur2D(CleanedPoints3D[i].X, CleanedPoints3D[i].Y);
+				const FVector2d Next2D(CleanedPoints3D[(i + 1) % RawN].X, CleanedPoints3D[(i + 1) % RawN].Y);
+				const FVector2d D1 = (Cur2D - Prev2D).GetSafeNormal();
+				const FVector2d D2 = (Next2D - Cur2D).GetSafeNormal();
+				if (FVector2d::DotProduct(D1, D2) < 0.996)
+				{
+					RawCornerAnchors2D.Add(Cur2D);
+				}
+			}
+		}
+	}
+
+	// 若启用中心折线倒角（CornerFilletRadiusCm > 0），先对中心线拐点做斜切(ArcSegs=1)或圆弧倒角(ArcSegs>=2)
 	if (Style.CornerFilletRadiusCm > 1.0f && CleanedPoints3D.Num() >= 3)
 	{
 		TArray<FVector> FilletedCenter;
@@ -1441,6 +1492,40 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 	FCenterlineProjectionCache ProjectionCache;
 	ProjectionCache.Build(CleanedPoints3D, static_cast<double>(Style.HeightOffsetCm), bIsClosedLoop);
 	OutMeshData.PerimeterOrLengthCm = ProjectionCache.TotalArcLength3D;
+
+	// 将倒角前的真实拐点重投影到最终中心线上，确保启用圆角/斜切后拐点信标依然精确落于条带正中
+	TArray<FVector2d> CornerAnchors2D;
+	CornerAnchors2D.Reserve(RawCornerAnchors2D.Num());
+	const int32 NumCachePts = ProjectionCache.Points2D.Num();
+	const int32 NumCacheSegs = bIsClosedLoop ? NumCachePts : (NumCachePts - 1);
+	for (const FVector2d& RawA : RawCornerAnchors2D)
+	{
+		if (Style.CornerFilletRadiusCm > 1.0f && NumCacheSegs >= 1)
+		{
+			double BestDistSq = TNumericLimits<double>::Max();
+			FVector2d BestProj = RawA;
+			for (int32 s = 0; s < NumCacheSegs; ++s)
+			{
+				const FVector2d& P0 = ProjectionCache.Points2D[s];
+				const FVector2d& P1 = ProjectionCache.Points2D[(s + 1) % NumCachePts];
+				const FVector2d Dir = P1 - P0;
+				const double LenSq = Dir.SquaredLength();
+				const double T = (LenSq > 1e-6) ? FMath::Clamp(FVector2d::DotProduct(RawA - P0, Dir) / LenSq, 0.0, 1.0) : 0.0;
+				const FVector2d Cand = P0 + Dir * T;
+				const double D2 = FVector2d::DistSquared(RawA, Cand);
+				if (D2 < BestDistSq)
+				{
+					BestDistSq = D2;
+					BestProj = Cand;
+				}
+			}
+			CornerAnchors2D.Add(BestProj);
+		}
+		else
+		{
+			CornerAnchors2D.Add(RawA);
+		}
+	}
 
 	if (ProjectionCache.TotalArcLength2D <= 1.0)
 	{
@@ -1703,6 +1788,7 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 		OutMeshData.Vertices.Reserve(OutMeshData.Vertices.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.Normals.Reserve(OutMeshData.Normals.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.UVs.Reserve(OutMeshData.UVs.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
+		OutMeshData.UV1.Reserve(OutMeshData.UV1.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.VertexColors.Reserve(OutMeshData.VertexColors.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.Tangents.Reserve(OutMeshData.Tangents.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.Triangles.Reserve(OutMeshData.Triangles.Num() + Tris.Num() * 3 * Mult);
@@ -1726,11 +1812,21 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 			const FVector2d& V2 = TriVerts2D[OrigIdx];
 			const FCenterlineProjectionCache::FProjectionResult& BP = BaseProj[OrigIdx];
 
+			double MinAnchorDistSq = TNumericLimits<double>::Max();
+			for (const FVector2d& Anchor2D : CornerAnchors2D)
+			{
+				MinAnchorDistSq = FMath::Min(MinAnchorDistSq, FVector2d::DistSquared(V2, Anchor2D));
+			}
+			const float DistToAnchorCm = (MinAnchorDistSq < 1e20) ? static_cast<float>(FMath::Sqrt(MinAnchorDistSq)) : 99999.0f;
+			const float ClampedProg = FMath::Clamp(ProgressAlpha, 0.0f, 1.0f);
+
 			OutMeshData.Vertices.Add(FVector(V2.X, V2.Y, BP.HeightZ));
 			OutMeshData.Normals.Add(FVector::UpVector);
 			OutMeshData.Tangents.Add(FProcMeshTangent(BP.Tangent3D, false));
 			OutMeshData.UVs.Add(UV);
-			OutMeshData.VertexColors.Add(FMath::Lerp(Style.StartColor, Style.EndColor, FMath::Clamp(ProgressAlpha, 0.0f, 1.0f)));
+			// UV1.x = 沿全线归一化进度 [0,1]（驱动起止渐隐与彗星单向巡航），UV1.y = 距最近真实拐角/起止点物理距离(cm)
+			OutMeshData.UV1.Add(FVector2D(ClampedProg, DistToAnchorCm));
+			OutMeshData.VertexColors.Add(FMath::Lerp(Style.StartColor, Style.EndColor, ClampedProg));
 			DedupeVertMap.Add(Key, NewIdx);
 			return NewIdx;
 		};

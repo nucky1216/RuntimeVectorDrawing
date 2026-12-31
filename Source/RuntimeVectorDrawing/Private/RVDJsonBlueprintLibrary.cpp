@@ -248,6 +248,21 @@ namespace RVDJsonInternal
 		return DefaultVal;
 	}
 
+	static ERVDRibbonMaterialStyle ParseRibbonStyle(const FString& Str, const ERVDRibbonMaterialStyle DefaultVal)
+	{
+		if (Str.Contains(TEXT("ThroughWall"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("XRay"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("穿墙"))) return ERVDRibbonMaterialStyle::ThroughWallXRay;
+		if (Str.Contains(TEXT("Laser"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("激光"))) return ERVDRibbonMaterialStyle::LaserDualRail;
+		if (Str.Contains(TEXT("Warning"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Hazard"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("警示"))) return ERVDRibbonMaterialStyle::WarningChevron;
+		if (Str.Contains(TEXT("Neon"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Glow"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("霓虹")) || Str.Contains(TEXT("电弧"))) return ERVDRibbonMaterialStyle::NeonGlowCore;
+		if (Str.Contains(TEXT("Comet"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Tracer"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("彗星"))) return ERVDRibbonMaterialStyle::CometEnergyPulse;
+		if (Str.Contains(TEXT("Corner"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Node"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("拐点")) || Str.Contains(TEXT("信标"))) return ERVDRibbonMaterialStyle::CornerNodesConnector;
+		if (Str.Contains(TEXT("DashDot"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Morse"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("点划"))) return ERVDRibbonMaterialStyle::DashDotTactical;
+		if (Str.Contains(TEXT("Symbol"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Ring"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Diamond"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Hollow"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("圆环")) || Str.Contains(TEXT("菱形")) || Str.Contains(TEXT("符号"))) return ERVDRibbonMaterialStyle::HollowSymbolTrail;
+		if (Str.Contains(TEXT("Slim"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Arrow"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("细箭头")) || Str.Contains(TEXT("小箭头"))) return ERVDRibbonMaterialStyle::SlimArrowTrail;
+		if (Str.Contains(TEXT("Flow"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Standard"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("标准"))) return ERVDRibbonMaterialStyle::FlowStandard;
+		return DefaultVal;
+	}
+
 	static ERVDPolygonWallStyle ParseWallStyle(const FString& Str, const ERVDPolygonWallStyle DefaultVal)
 	{
 		if (Str.Contains(TEXT("City"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Boundary"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Spire"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("Spectrum"), ESearchCase::IgnoreCase) || Str.Contains(TEXT("智慧城市")) || Str.Contains(TEXT("光针")) || Str.Contains(TEXT("频谱")) || Str.Contains(TEXT("边界"))) return ERVDPolygonWallStyle::SmartCityBoundary;
@@ -281,8 +296,11 @@ namespace RVDJsonInternal
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("miterLimit"), Num)) { InOut.MiterLimit = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("cornerFilletRadiusCm"), Num) || TryGetNumberCaseInsensitive(StyleObj, TEXT("filletRadiusCm"), Num)) { InOut.CornerFilletRadiusCm = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("cornerArcSegments"), Num)) { InOut.CornerArcSegments = static_cast<int32>(Num); }
+		if (TryGetStringCaseInsensitive(StyleObj, TEXT("ribbonStyle"), Str) || TryGetStringCaseInsensitive(StyleObj, TEXT("materialStyle"), Str)) { InOut.MaterialStyle = ParseRibbonStyle(Str, InOut.MaterialStyle); }
 		if (TryGetStringCaseInsensitive(StyleObj, TEXT("patternMode"), Str) || TryGetStringCaseInsensitive(StyleObj, TEXT("pattern"), Str)) { InOut.PatternMode = ParsePatternMode(Str, InOut.PatternMode); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("dashRatio"), Num)) { InOut.DashRatio = static_cast<float>(Num); }
+		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("endFadeRatio"), Num) || TryGetNumberCaseInsensitive(StyleObj, TEXT("endFade"), Num)) { InOut.EndFadeRatio = static_cast<float>(Num); }
+		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("nodeRadiusRatio"), Num)) { InOut.NodeRadiusRatio = static_cast<float>(Num); }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("heightOffsetCm"), Num)) { InOut.HeightOffsetCm = static_cast<float>(Num); }
 		if (TryGetBoolCaseInsensitive(StyleObj, TEXT("endArrow"), bFlag) || TryGetBoolCaseInsensitive(StyleObj, TEXT("enableEndArrowHead"), bFlag)) { InOut.bEnableEndArrowHead = bFlag; }
 		if (TryGetNumberCaseInsensitive(StyleObj, TEXT("arrowLengthRatio"), Num)) { InOut.ArrowLengthRatio = static_cast<float>(Num); }

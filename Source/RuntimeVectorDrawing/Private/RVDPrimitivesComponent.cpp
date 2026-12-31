@@ -33,6 +33,38 @@ namespace RVDPrimCompInternal
 	static const FName Param_Brightness(TEXT("Brightness"));
 	static const FName Param_CornerBeamStrength(TEXT("CornerBeamStrength"));
 	static const FName Param_CornerBeamWidthCm(TEXT("CornerBeamWidthCm"));
+	static const FName Param_EndFadeRatio(TEXT("EndFadeRatio"));
+	static const FName Param_NodeRadiusCm(TEXT("NodeRadiusCm"));
+
+	static ERVDBuiltInMaterialSlot ResolveRibbonMaterialSlot(const FRVDRibbonStyle& Style)
+	{
+		switch (Style.MaterialStyle)
+		{
+		case ERVDRibbonMaterialStyle::ThroughWallXRay:
+			return ERVDBuiltInMaterialSlot::RibbonFlowThroughWall;
+		case ERVDRibbonMaterialStyle::LaserDualRail:
+			return ERVDBuiltInMaterialSlot::RibbonFlowLaserPulse;
+		case ERVDRibbonMaterialStyle::WarningChevron:
+			return ERVDBuiltInMaterialSlot::RibbonFlowWarningChevron;
+		case ERVDRibbonMaterialStyle::NeonGlowCore:
+			return ERVDBuiltInMaterialSlot::RibbonNeonGlow;
+		case ERVDRibbonMaterialStyle::CometEnergyPulse:
+			return ERVDBuiltInMaterialSlot::RibbonCometPulse;
+		case ERVDRibbonMaterialStyle::CornerNodesConnector:
+			return ERVDBuiltInMaterialSlot::RibbonCornerNodes;
+		case ERVDRibbonMaterialStyle::DashDotTactical:
+			return ERVDBuiltInMaterialSlot::RibbonDashDot;
+		case ERVDRibbonMaterialStyle::HollowSymbolTrail:
+			return ERVDBuiltInMaterialSlot::RibbonSymbolArray;
+		case ERVDRibbonMaterialStyle::SlimArrowTrail:
+			return ERVDBuiltInMaterialSlot::RibbonSlimArrow;
+		case ERVDRibbonMaterialStyle::FlowStandard:
+		default:
+			return Style.bThroughWall
+				? ERVDBuiltInMaterialSlot::RibbonFlowThroughWall
+				: ERVDBuiltInMaterialSlot::RibbonFlow;
+		}
+	}
 
 	static ERVDBuiltInMaterialSlot ResolvePolygonWallMaterialSlot(const ERVDPolygonWallStyle WallStyle)
 	{
@@ -80,6 +112,18 @@ namespace RVDPrimCompInternal
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_LaserPulse.M_RVD_RibbonFlow_LaserPulse");
 		case ERVDBuiltInMaterialSlot::RibbonFlowWarningChevron:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_WarningChevron.M_RVD_RibbonFlow_WarningChevron");
+		case ERVDBuiltInMaterialSlot::RibbonNeonGlow:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_NeonGlow.M_RVD_Ribbon_NeonGlow");
+		case ERVDBuiltInMaterialSlot::RibbonCometPulse:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CometPulse.M_RVD_Ribbon_CometPulse");
+		case ERVDBuiltInMaterialSlot::RibbonCornerNodes:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CornerNodes.M_RVD_Ribbon_CornerNodes");
+		case ERVDBuiltInMaterialSlot::RibbonDashDot:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_DashDot.M_RVD_Ribbon_DashDot");
+		case ERVDBuiltInMaterialSlot::RibbonSymbolArray:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SymbolArray.M_RVD_Ribbon_SymbolArray");
+		case ERVDBuiltInMaterialSlot::RibbonSlimArrow:
+			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SlimArrow.M_RVD_Ribbon_SlimArrow");
 		case ERVDBuiltInMaterialSlot::PipeEnergy:
 			return TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy");
 		case ERVDBuiltInMaterialSlot::PipeEnergyHelix:
@@ -270,7 +314,9 @@ void URVDVectorMeshComponent::ApplySectionMID(
 	const float PatternScaleUV,
 	const float BackgroundFill,
 	const float CornerBeamStrength,
-	const float CornerBeamWidthCm)
+	const float CornerBeamWidthCm,
+	const float EndFadeRatio,
+	const float NodeRadiusCm)
 {
 	UProceduralMeshComponent* MeshComp = EnsureMeshComponent();
 	if (!IsValid(MeshComp) || !IsValid(BaseMaterial))
@@ -330,6 +376,8 @@ void URVDVectorMeshComponent::ApplySectionMID(
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_Brightness, EmissiveStrength);
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CornerBeamStrength, FMath::Max(0.0f, CornerBeamStrength));
 		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_CornerBeamWidthCm, FMath::Clamp(CornerBeamWidthCm, 4.0f, 200.0f));
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_EndFadeRatio, FMath::Clamp(EndFadeRatio, 0.0f, 0.45f));
+		MID->SetScalarParameterValue(RVDPrimCompInternal::Param_NodeRadiusCm, FMath::Clamp(NodeRadiusCm, 4.0f, 300.0f));
 		MeshComp->SetMaterial(SectionIndex, MID);
 	}
 	else
@@ -362,7 +410,9 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 	const float PatternScaleUV,
 	const float BackgroundFill,
 	const float CornerBeamStrength,
-	const float CornerBeamWidthCm)
+	const float CornerBeamWidthCm,
+	const float EndFadeRatio,
+	const float NodeRadiusCm)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(RVD_VectorMeshCommitSection);
 
@@ -424,7 +474,9 @@ bool URVDVectorMeshComponent::CommitMeshDataToSection(
 		PatternScaleUV,
 		BackgroundFill,
 		CornerBeamStrength,
-		CornerBeamWidthCm);
+		CornerBeamWidthCm,
+		EndFadeRatio,
+		NodeRadiusCm);
 	SectionTriangleCounts.Add(SectionIndex, MeshData.GetTriangleCount());
 	SectionVertexCounts.Add(SectionIndex, MeshData.Vertices.Num());
 	return true;
@@ -488,10 +540,9 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 	LastLengthOrPerimeterCm = static_cast<float>(MeshData.PerimeterOrLengthCm);
 	LastAreaSquareMeters = static_cast<float>(MeshData.TriangulatedAreaCm2 * 0.0001);
 
-	const ERVDBuiltInMaterialSlot MatSlot = Style.bThroughWall
-		? ERVDBuiltInMaterialSlot::RibbonFlowThroughWall
-		: ERVDBuiltInMaterialSlot::RibbonFlow;
+	const ERVDBuiltInMaterialSlot MatSlot = RVDPrimCompInternal::ResolveRibbonMaterialSlot(Style);
 	UMaterialInterface* BaseMat = ResolveMaterialForSlot(Style.CustomMaterial, MatSlot);
+	const float ComputedNodeRadiusCm = FMath::Max(8.0f, Style.WidthCm * 0.5f * FMath::Clamp(Style.NodeRadiusRatio, 0.15f, 0.95f));
 
 	const bool bCommitted = CommitMeshDataToSection(
 		MeshData,
@@ -503,7 +554,13 @@ bool URVDVectorMeshComponent::BuildRibbonFromLocalPoints(
 		Style.AnimSpeed,
 		1.0f,
 		static_cast<float>(static_cast<uint8>(Style.PatternMode)),
-		Style.DashRatio);
+		Style.DashRatio,
+		1.0f,
+		0.22f,
+		0.0f,
+		32.0f,
+		Style.EndFadeRatio,
+		ComputedNodeRadiusCm);
 	bLastBuildSucceeded = bCommitted;
 	LastBuildSummary = bCommitted
 		? FString::Printf(TEXT("成功 | 条带 | %d 面 / %d 顶点 | 长 %.2fm | 宽 %.0fcm"),

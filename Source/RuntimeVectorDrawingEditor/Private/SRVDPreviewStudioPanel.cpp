@@ -174,8 +174,8 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					+ SWrapBox::Slot()
 					[
 						MakeToolButton(
-							LOCTEXT("BtnRebakeMat", "重烘焙16材质+预设表"),
-							LOCTEXT("TipRebakeMat", "重新生成并保存插件全部 16 套内置材质（7套围墙均含拐角光柱）与关键字 DataTable（DT_RVD_MaterialPresets）"),
+							LOCTEXT("BtnRebakeMat", "重烘焙22材质+预设表"),
+							LOCTEXT("TipRebakeMat", "重新生成并保存插件全部 22 套内置材质（10套条带 + 2套管道 + 2套区域 + 7套围墙 + 1套POI）与 30 行关键字 DataTable"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnRebuildAllBuiltInMaterialsClicked))
 					]
 					+ SWrapBox::Slot()
@@ -293,6 +293,36 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 						MakeToolButton(LOCTEXT("PatThroughWall", "切换透视穿墙"), LOCTEXT("TipPatThroughWall", "切换当前条带是否启用 ThroughWall 透视显示"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnToggleThroughWallClicked),
 							TAttribute<bool>::CreateSP(this, &SRVDPreviewStudioPanel::HasActiveShapeActor))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibNeon", "条带:霓虹电弧"), LOCTEXT("TipRibNeon", "参考 PathTracer：切换为纯白核心+彩色光晕霓虹发光带"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::NeonGlowCore))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibComet", "条带:彗星脉冲"), LOCTEXT("TipRibComet", "参考 PathTracer：切换为细导线+高速彗星光团巡航线"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::CometEnergyPulse))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibNodes", "条带:拐点信标"), LOCTEXT("TipRibNodes", "参考 PathTracer CornerPointsWithLine：纯 UV1 拐点发光环+连线"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::CornerNodesConnector))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibDashDot", "条带:战术点划"), LOCTEXT("TipRibDashDot", "参考 PathTracer：经典 — · — · 长短点划线"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::DashDotTactical))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibSymbol", "条带:空心符号阵"), LOCTEXT("TipRibSymbol", "参考 PathTracer：空心圆环○ / 菱形◇ / 方框□ / 圆珠● 符号阵列"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::HollowSymbolTrail))
+					]
+					+ SWrapBox::Slot()
+					[
+						MakeToolButton(LOCTEXT("RibSlimArrow", "条带:纤细箭头"), LOCTEXT("TipRibSlimArrow", "参考 PathTracer：纤细带杆矢量小箭头 → 阵列"),
+							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked, ERVDRibbonMaterialStyle::SlimArrowTrail))
 					]
 					+ SWrapBox::Slot()
 					[
@@ -703,6 +733,80 @@ FReply SRVDPreviewStudioPanel::OnApplyRibbonPatternClicked(const ERVDRibbonPatte
 		DetailsView->ForceRefresh();
 	}
 	SetStatusFeedback(TEXT("已切换当前条带线型图案并刷新预览。"));
+	return FReply::Handled();
+}
+
+FReply SRVDPreviewStudioPanel::OnApplyRibbonMaterialStyleClicked(const ERVDRibbonMaterialStyle MaterialStyle)
+{
+	ARVDVectorShapeActor* ShapeActor = GetActiveShapeActor();
+	if (!IsValid(ShapeActor))
+	{
+		OnSpawnOrFocusShapeClicked(ERVDPrimitiveType::Ribbon);
+		ShapeActor = GetActiveShapeActor();
+	}
+	if (!IsValid(ShapeActor))
+	{
+		return FReply::Handled();
+	}
+
+	const FScopedTransaction Transaction(LOCTEXT("TxnApplyRVDRibbonMatStyle", "切换 RVD 条带 PathTracer 风格材质"));
+	ShapeActor->Modify();
+	if (ShapeActor->ShapeType != ERVDPrimitiveType::Ribbon)
+	{
+		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::RightAngle90);
+	}
+	ShapeActor->RibbonStyle.CustomMaterial.Reset();
+	ShapeActor->RibbonStyle.MaterialStyle = MaterialStyle;
+	switch (MaterialStyle)
+	{
+	case ERVDRibbonMaterialStyle::NeonGlowCore:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(1.0f, 0.66f, 0.12f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.35f;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
+		break;
+	case ERVDRibbonMaterialStyle::CometEnergyPulse:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(0.16f, 0.82f, 1.0f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.28f;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
+		break;
+	case ERVDRibbonMaterialStyle::CornerNodesConnector:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(0.28f, 0.92f, 1.0f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.25f;
+		ShapeActor->RibbonStyle.CornerFilletRadiusCm = 0.0f;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
+		break;
+	case ERVDRibbonMaterialStyle::DashDotTactical:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(1.0f, 0.74f, 0.18f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.22f;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = true;
+		break;
+	case ERVDRibbonMaterialStyle::HollowSymbolTrail:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(1.0f, 0.76f, 0.22f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.24f;
+		ShapeActor->RibbonStyle.PatternMode = ERVDRibbonPatternMode::FlowChevron;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
+		break;
+	case ERVDRibbonMaterialStyle::SlimArrowTrail:
+		ShapeActor->RibbonStyle.StartColor = FLinearColor(1.0f, 0.80f, 0.28f, 1.0f);
+		ShapeActor->RibbonStyle.EndColor = ShapeActor->RibbonStyle.StartColor;
+		ShapeActor->RibbonStyle.EmissiveStrength = 1.24f;
+		ShapeActor->RibbonStyle.PatternMode = ERVDRibbonPatternMode::FlowChevron;
+		ShapeActor->RibbonStyle.bEnableEndArrowHead = false;
+		break;
+	default:
+		break;
+	}
+	ShapeActor->RebuildShape();
+	if (DetailsView.IsValid())
+	{
+		DetailsView->ForceRefresh();
+	}
+	SetStatusFeedback(FString::Printf(TEXT("已切换条带风格材质并刷新预览：%s"), *ShapeActor->LastBuildStatus));
 	return FReply::Handled();
 }
 

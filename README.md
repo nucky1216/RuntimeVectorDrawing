@@ -2,15 +2,21 @@
 
 `RuntimeVectorDrawing` 是一个**零业务耦合、可跨项目直接移植**的 Unreal Engine 5.3 运行时与编辑期 3D 矢量标绘插件。
 
-插件内置五大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形（含纯墙面材质拐角光柱与智慧城市光针边界复刻）**、**圆形/椭圆形/空心环 3D 雷达围栏区域**，同时提供**16 套零贴图依赖抗闪烁程序化材质 + 关键字索引 `DataTable`（20 条预设）**、**按当前图元类型自动显隐参数的 Details 面板**、**零入侵运行时鼠标绘制与独立编辑器调试台**，以及**零第三方依赖的 UE 原生 JSON + 可选反射桥接接口**。
+插件内置五大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线（10 套 PathTracer 风格材质：流光/虚线/圆点/穿墙/激光/警示/霓虹电弧/彗星脉冲/拐点信标/战术点划/空心符号阵/纤细小箭头）**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形（含纯墙面材质拐角光柱与智慧城市光针频谱边界复刻）**、**圆形/椭圆形/空心环 3D 雷达围栏区域**，同时提供**22 套零贴图依赖抗闪烁程序化材质 + 关键字索引 `DataTable`（30 条预设）**、**按当前图元类型自动显隐参数的 Details 面板**、**零入侵运行时鼠标绘制与独立编辑器调试台**，以及**零第三方依赖的 UE 原生 JSON + 可选反射桥接接口**。
 
 > **完整接口与 JSON 协议示例文档**：请查阅 [Docs/API与JSON接口示例手册.md](Docs/API与JSON接口示例手册.md)（包含全部 5 类图元 JSON Schema、C++ 原生 `FJsonObject` 零拷贝重载、蓝图连线及第三方 JSON 插件 1 行桥接示范）。
 
-### 全品类几何与 16 套内置材质全景总览
+### 全品类几何与 22 套内置材质全景总览
 
-![RuntimeVectorDrawing 全品类几何与 16 套内置材质总览](Docs/Images/overview_all_materials_and_geometries.jpg)
+![RuntimeVectorDrawing 全品类几何与 22 套内置材质总览](Docs/Images/overview_all_materials_and_geometries.jpg)
 
-> 上图在统一 UE 5.3 DX12 展厅场景中由 `URVDJsonBlueprintLibrary::SpawnFromJsonString` 同屏生成，完整展示 **5 大类几何图元**（宽折角条带 / 虚线 / 圆点线 / 透视穿墙带、3D 立体爬升管道、凹多边形面 / 3D 围墙 / 封闭顶盖柱体、正圆 / 椭圆 / 空心环雷达围栏、POI 脉冲标点）与 **全部 16 套零贴图程序化材质**。
+> 上图在统一 UE 5.3 DX12 展厅场景中由 `URVDJsonBlueprintLibrary::SpawnFromJsonString` 同屏生成，完整展示 **5 大类几何图元** 与 **全部 22 套零贴图程序化材质**（10 套条带 + 2 套 3D 管道 + 2 套区域填充 + 7 套 3D 围墙 + 1 套 POI 锚点）。
+
+### PathTracer 风格 10 套条带线全家族对比总览
+
+![PathTracer 风格 10 套条带线全家族对比总览](Docs/Images/overview_pathtracer_ribbon_styles.jpg)
+
+> 覆盖 **直尖角 / 45° 斜切角（`CornerArcSegments=1`）/ 圆角**、**起止端柔滑渐隐（`EndFadeRatio`）**、**`UV1.y` 纯材质拐点圆环信标（`CornerPointsWithLine`）**、**彗星脉冲巡航**、**战术点划线 `— · — ·`**、**空心符号阵列（`○ / ◇ / □ / ●`）**与**纤细箭头阵列（`→ / »`）**。
 
 ---
 
@@ -18,12 +24,12 @@
 
 | 能力模块 | 核心算法与特性 | 典型场景 |
 | :--- | :--- | :--- |
-| **无折叠条带线（Ribbon）** | 基于 UE 5.3 内置 **Clipper2 扫描线偏移 + 约束 Delaunay 三角化（CDT）** 与**极坐标扇区拐角 UV 展开**，按任意宽度自动计算拐角折叠交点并剪除自交环（含 30° 发卡弯与“8 字形”全局自交），同时保证 90°/锐角弯道内外缘流光连贯无斜拉畸变；支持中心折线倒圆角、4 种内置线型（流光箭头 / 矩形虚线 / 圆点虚线 / 纯实线）及末端一体化箭头 | 车辆 OD 轨迹线、导航路线、动态流向走廊、虚线引导带、高亮边框 |
+| **无折叠条带线（Ribbon）** | 基于 UE 5.3 内置 **Clipper2 扫描线偏移 + 约束 Delaunay 三角化（CDT）** 与**极坐标扇区拐角 UV 展开**，按任意宽度自动消除拐角折叠与全局自交；内置 **UV1 路径进度 + 真实拐点物理距离通道**，原生支持 **45° 斜切角（`CornerArcSegments=1`）/ 圆角**、**起止端渐隐（`EndFadeRatio`）**、**10 套 PathTracer 风格程序化条带材质**（流光/虚线/圆点/穿墙/激光/警示/霓虹电弧/彗星脉冲/拐点信标/点划线/空心符号阵/纤细小箭头）及末端一体化箭头 | 车辆 OD 轨迹线、智慧交通导航路线、战术指示折线、拐点信标路径、动态流向走廊 |
 | **3D 管道线（Pipe）** | **拐角自适应 3D 圆弧倒角（Fillet）** + **Bishop 平行传输标架（Parallel Transport）** 消除垂直爬升与空间弯管的万向锁拧麻花；内置 Fresnel 脉冲管壁与双螺旋 DNA 流光管道材质 | 地下综合管廊、能源/电力管线、3D 空间导管、立体流光连线 |
 | **多边形面 / 3D 围墙（Polygon）** | **Clipper2 `PolygonsUnion` 自交净化 + CDT 三角化**，凹多边形与自交“蝴蝶结”均可稳定成面；自动输出精确**净面积（m²）与周长（cm）**；支持**垂直拉伸 3D 围墙 / 7 套程序化光幕材质**（含 **UV1 真实拐角物理距离驱动的纯材质拐角垂直光柱** 与 **智慧城市光针边界 1:1 复刻材质 `SmartCityBoundary`**，不在线/点上实例化任何额外光柱几何体）、**顶部封闭盖板**与无折叠高光边框 | 区域框选、智慧城市光针边界、电子光幕围栏、3D 建筑体块、拥堵热区 |
 | **圆形 / 椭圆 / 环形区域（CircleEllipse）** | 支持**正圆 / 任意偏航角椭圆 / 空心圆环（`InnerHoleRadiusRatio`）**，支持**极坐标旋转雷达扫描底面（`RadarSweep`）**或科技网格填充（`TechGrid`），完整复用 **7 套 3D 全息围墙光幕、顶部封盖与无折叠闭合边框**（平滑圆墙自动屏蔽多边形拐角光柱） | 雷达探测圈、禁飞/警戒区、电子围栏环、覆盖半径热区 |
 | **POI 点位图标（POI）** | 地面 SDF 雷达脉冲波纹圆盘 + 竖向导引柱 + 屏幕/编辑器 3D 双态自适应图标标题标牌，零蓝图依赖开箱即显，支持点击回调 | 兴趣点标注、交通枢纽标牌、事件告警信标 |
-| **16 套内置材质 + 关键字 DataTable** | 内置 16 套 `MTP_AfterDOF` 抗闪烁程序化材质，并汇总至 **`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`**（20 条中英文关键字预设），支持按关键字（如 `雷达`、`蜂窝`、`激光`、`光束`、`警示`）模糊检索与一键换肤 | 快捷换肤、业务数据映射样式、策划无代码配置 |
+| **22 套内置材质 + 关键字 DataTable** | 内置 **22 套** `MTP_AfterDOF` 抗闪烁程序化材质，并汇总至 **`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`**（**30 条**中英文关键字预设），支持按关键字（如 `霓虹`、`彗星`、`拐点`、`点划线`、`圆环`、`小箭头`、`智慧城市`、`频谱`、`雷达`、`蜂窝`）模糊检索与一键换肤 | 快捷换肤、业务数据映射样式、策划无代码配置 |
 | **标准 JSON + 可选结构体桥接** | 基于 UE 5.3 原生 `Json` / `JsonUtilities`（**零第三方依赖**），提供 `URVDJsonBlueprintLibrary`：支持标准 JSON 字符串单体/批量/热更新/导出、C++ 原生 `FJsonObject` 零拷贝重载，以及**零依赖反射可选桥接**（宿主装有 `JsonLibrary` 时蓝图可直接连入 `FJsonLibraryObject`/`List`，未装项目亦 100% 直接编过） | 后端/算法推送矢量数据、自动化剧本生成、跨系统联动渲染 |
 
 ---
@@ -231,16 +237,22 @@ void SpawnViaNativeJson(const UObject* WorldContext)
 
 ---
 
-## 4. 16 套内置程序化材质与关键字预设表（DataTable）
+## 4. 22 套内置程序化材质图鉴与关键字预设表（DataTable）
 
-插件在 `/RuntimeVectorDrawing/Materials/` 下内置 **16 套零外部贴图依赖的程序化发光材质**（全系采用 `BLEND_Translucent + MSM_Unlit + MTP_AfterDOF` 隔离 Lumen 间接光反馈闪烁，并完整进入 TAA 抗锯齿管线 + `fwidth` 远景低通防频闪），并在 **`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`** 中提供 **20 行中英文关键字索引预设**：
+插件在 `/RuntimeVectorDrawing/Materials/` 下内置 **22 套零外部贴图依赖的程序化发光材质**（全系采用 `BLEND_Translucent + MSM_Unlit + MTP_AfterDOF` 隔离 Lumen 间接光反馈闪烁，并完整进入 TAA 抗锯齿管线 + `fwidth` 远景低通防频闪），并在 **`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`** 中提供 **30 行中英文关键字索引预设**：
 
 | 分类 | 实机效果预览 | 内置材质资产 | 代表 `PresetKey` | 典型检索关键词 |
 | :--- | :---: | :--- | :--- | :--- |
-| **条带线** | <img src="Docs/Images/mat_01_ribbon_flow.jpg" width="240" alt="M_RVD_RibbonFlow" /> | `M_RVD_RibbonFlow` | `Ribbon_FlowChevron` / `Ribbon_DashedGuide` / `Ribbon_DottedPath` | 条带、流光、箭头、虚线、圆点、导航、OD |
+| **条带线** | <img src="Docs/Images/mat_01_ribbon_flow.jpg" width="240" alt="M_RVD_RibbonFlow" /> | `M_RVD_RibbonFlow` | `Ribbon_FlowChevron` / `Ribbon_DashedGuide` / `Ribbon_DottedPath` / `Ribbon_StartEndFade` | 条带、流光、箭头、虚线、圆点、渐隐、OD |
 | **条带线** | <img src="Docs/Images/mat_02_ribbon_throughwall.jpg" width="240" alt="M_RVD_RibbonFlow_ThroughWall" /> | `M_RVD_RibbonFlow_ThroughWall` | `Ribbon_ThroughWallXRay` | 透视、穿墙、高亮、throughwall、xray |
 | **条带线** | <img src="Docs/Images/mat_03_ribbon_laser_pulse.jpg" width="240" alt="M_RVD_RibbonFlow_LaserPulse" /> | `M_RVD_RibbonFlow_LaserPulse` | `Ribbon_LaserPulse` | 激光、双轨、脉冲、科幻、laser |
 | **条带线** | <img src="Docs/Images/mat_04_ribbon_warning_chevron.jpg" width="240" alt="M_RVD_RibbonFlow_WarningChevron" /> | `M_RVD_RibbonFlow_WarningChevron` | `Ribbon_WarningChevron` | 警示、警告、危险、管制、warning、hazard |
+| **条带线** | <img src="Docs/Images/mat_17_ribbon_neon_glow.jpg" width="240" alt="M_RVD_Ribbon_NeonGlow" /> | `M_RVD_Ribbon_NeonGlow` | `Ribbon_NeonAmber` / `Ribbon_NeonElectricBlue` / `Ribbon_NeonMagenta` | 霓虹、电弧、折线、斜切角、neon、glow |
+| **条带线** | <img src="Docs/Images/mat_18_ribbon_comet_pulse.jpg" width="240" alt="M_RVD_Ribbon_CometPulse" /> | `M_RVD_Ribbon_CometPulse` | `Ribbon_CometPulse` | 彗星、脉冲、光团、巡航、拖尾、comet、tracer |
+| **条带线** | <img src="Docs/Images/mat_19_ribbon_corner_nodes.jpg" width="240" alt="M_RVD_Ribbon_CornerNodes" /> | `M_RVD_Ribbon_CornerNodes` | `Ribbon_CornerNodes` | 拐点、节点、信标、折线、连线、corner、node |
+| **条带线** | <img src="Docs/Images/mat_20_ribbon_dash_dot.jpg" width="240" alt="M_RVD_Ribbon_DashDot" /> | `M_RVD_Ribbon_DashDot` | `Ribbon_DashDotTactical` | 点划线、战术、长短线、工程、dashdot、morse |
+| **条带线** | <img src="Docs/Images/mat_21_ribbon_symbol_array.jpg" width="240" alt="M_RVD_Ribbon_SymbolArray" /> | `M_RVD_Ribbon_SymbolArray` | `Ribbon_HollowRings` / `Ribbon_HollowDiamonds` | 圆环、菱形、方块、符号、阵列、ring、diamond |
+| **条带线** | <img src="Docs/Images/mat_22_ribbon_slim_arrow.jpg" width="240" alt="M_RVD_Ribbon_SlimArrow" /> | `M_RVD_Ribbon_SlimArrow` | `Ribbon_SlimArrows` | 小箭头、纤细、箭头、方向、战术、slim、arrow |
 | **3D管道** | <img src="Docs/Images/mat_05_pipe_energy.jpg" width="240" alt="M_RVD_PipeEnergy" /> | `M_RVD_PipeEnergy` | `Pipe_EnergyPulse` | 管道、3D、能量、脉冲、pipe、tube |
 | **3D管道** | <img src="Docs/Images/mat_06_pipe_helix.jpg" width="240" alt="M_RVD_PipeEnergy_Helix" /> | `M_RVD_PipeEnergy_Helix` | `Pipe_DoubleHelix` | 螺旋、DNA、双螺旋、能量管、helix |
 | **区域填充** | <img src="Docs/Images/mat_07_zone_tech_grid.jpg" width="240" alt="M_RVD_PolygonZone" /> | `M_RVD_PolygonZone` | `Zone_TechGrid` | 区域、多边形、网格、底面、zone、grid |
@@ -254,8 +266,8 @@ void SpawnViaNativeJson(const UObject* WorldContext)
 | **3D围墙** | <img src="Docs/Images/mat_15_wall_city_boundary.jpg" width="240" alt="M_RVD_PolygonWall_CityBoundary" /> | `M_RVD_PolygonWall_CityBoundary` | `Wall_SmartCityBoundary` | 智慧城市、边界、光针、光柱、频谱、像素、方块、跳动、city、spire、spectrum、eq |
 | **POI** | <img src="Docs/Images/mat_16_poi_pulse_ring.jpg" width="240" alt="M_RVD_POIPulseRing" /> | `M_RVD_POIPulseRing` | `POI_RadarPulse` | POI、点位、锚点、脉冲、波纹、雷达 |
 
-### 一键重新烘焙全部 16 套材质与预设 DataTable
-在编辑器调试台点击 **“重烘焙16材质+预设表”**，或执行命令行：
+### 一键重新烘焙全部 22 套材质与预设 DataTable
+在编辑器调试台点击 **“重烘焙22材质+预设表”**，或执行命令行：
 ```powershell
 & "<UE_5.3_DIR>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectPath>.uproject" -run=RVDMaterialAssetsBuilder -unattended -nop4 -nosplash -NullRHI
 ```

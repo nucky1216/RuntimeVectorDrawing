@@ -171,7 +171,10 @@ namespace RVDMatBuilderInternal
 		Mat->TwoSided = true;
 
 		UMaterialExpressionTextureCoordinate* TexCoord = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -900, -100);
-		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -900, 60);
+		TexCoord->CoordinateIndex = 0;
+		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -900, -20);
+		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -900, 80);
 		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -320);
 
 		// TintColor 默认纯白 (1,1,1)，主色直接由网格 VertexColor 承载（支持双色渐变，避免与 Color 二次平方造成单通道过曝）
@@ -184,6 +187,7 @@ namespace RVDMatBuilderInternal
 		UMaterialExpressionScalarParameter* EdgeSoftnessParam = AddScalarParam(Mat, TEXT("EdgeSoftness"), 0.16f, -700, 470);
 		UMaterialExpressionScalarParameter* PatternModeParam = AddScalarParam(Mat, TEXT("PatternMode"), 0.0f, -700, 560);
 		UMaterialExpressionScalarParameter* DashRatioParam = AddScalarParam(Mat, TEXT("DashRatio"), 0.52f, -700, 650);
+		UMaterialExpressionScalarParameter* EndFadeRatioParam = AddScalarParam(Mat, TEXT("EndFadeRatio"), 0.0f, -700, 740);
 
 		UMaterialExpressionMultiply* BaseTintMul = AddExpr<UMaterialExpressionMultiply>(Mat, -500, -240);
 		BaseTintMul->A.Connect(0, VertColor);
@@ -192,12 +196,13 @@ namespace RVDMatBuilderInternal
 		// Custom 节点输出 float4(EmissiveRGB, AlphaMask)：
 		// 1) 能量守恒流光：箭头方向靠色相向洁净青白提亮 + ±8% 极克制亮度波动呈现，避免在 BloomThreshold=-1 场景中泵浦泛光呼吸闪烁；
 		// 2) 静态导数 fwidth(uScaled) 解析低通滤波：中远景平滑收敛至精确直流均值，彻底消灭远段拍频/摩尔纹闪烁；
-		// 3) 支持 PatternMode 0=流光箭头 / 1=矩形虚线 / 2=圆点线 / 3=纯实线 零开销切换。
+		// 3) 支持 PatternMode 0=流光箭头 / 1=矩形虚线 / 2=圆点线 / 3=纯实线 + UV1.x 起止端柔滑渐隐（EndFadeRatio）。
 		UMaterialExpressionCustom* PatternCustom = AddExpr<UMaterialExpressionCustom>(Mat, -280, 80);
 		PatternCustom->Description = TEXT("RVD_EnergyConservingMultiPatternRibbon");
 		PatternCustom->OutputType = CMOT_Float4;
 		PatternCustom->Inputs.Empty();
 		AddCustomInput(PatternCustom, TEXT("UV"), TexCoord);
+		AddCustomInput(PatternCustom, TEXT("UV1"), TexCoord1);
 		AddCustomInput(PatternCustom, TEXT("Time"), TimeNode);
 		AddCustomInput(PatternCustom, TEXT("AnimSpeed"), AnimSpeedParam);
 		AddCustomInput(PatternCustom, TEXT("ScaleUV"), ScaleUVParam);
@@ -205,6 +210,7 @@ namespace RVDMatBuilderInternal
 		AddCustomInput(PatternCustom, TEXT("EdgeSoft"), EdgeSoftnessParam);
 		AddCustomInput(PatternCustom, TEXT("PatternMode"), PatternModeParam);
 		AddCustomInput(PatternCustom, TEXT("DashRatio"), DashRatioParam);
+		AddCustomInput(PatternCustom, TEXT("EndFadeRatio"), EndFadeRatioParam);
 		AddCustomInput(PatternCustom, TEXT("BaseRGB"), BaseTintMul);
 		PatternCustom->Code = TEXT(
 			"float uScaled = UV.x * max(ScaleUV, 0.05);\n"
@@ -216,6 +222,9 @@ namespace RVDMatBuilderInternal
 			"float detailWeight = 1.0 - smoothstep(0.12, 0.42, uDeriv);\n"
 			"float pMode = floor(PatternMode + 0.5);\n"
 			"float dRatio = clamp(DashRatio, 0.15, 0.88);\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
 			"float3 baseCol = max(BaseRGB.rgb, float3(0.02, 0.02, 0.02));\n"
 			"float3 brightCol = lerp(baseCol, float3(0.92, 0.97, 1.0), 0.52);\n"
 			"float3 outRGB = baseCol;\n"
@@ -256,7 +265,7 @@ namespace RVDMatBuilderInternal
 			"    alphaMask = saturate((0.74 * coreSoft + rimSoft * 0.35) * edgeFeather);\n"
 			"    outRGB = lerp(baseCol, brightCol, rimSoft * 0.55) * 0.96;\n"
 			"}\n"
-			"return float4(outRGB, alphaMask);\n"
+			"return float4(outRGB, saturate(alphaMask * endFade));\n"
 		);
 
 		UMaterialExpressionComponentMask* ColorRGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -40, 20);
@@ -1102,6 +1111,322 @@ namespace RVDMatBuilderInternal
 	}
 
 	/**
+	 * 13.1) 通用 PathTracer 风格条带材质构建工厂：
+	 * 统一接入 UV0（弧长平铺）、UV1（X=路径归一化进度[0,1] 支持起止渐隐与彗星巡航；Y=距最近真实拐角物理距离 cm）、
+	 * Time、PatternMode、DashRatio、EndFadeRatio、NodeRadiusCm，并包裹 EyeAdaptationInverse 稳曝光。
+	 */
+	static bool BuildProceduralPathTracerRibbonMaterial(
+		const FString& AssetName,
+		const FString& CustomDesc,
+		const TCHAR* HlslCode,
+		const float DefaultEmissive = 1.15f,
+		const float DefaultOpacity = 0.92f,
+		const float DefaultAnimSpeed = 0.75f,
+		const float DefaultScaleUV = 1.0f,
+		const float DefaultPatternMode = 0.0f,
+		const float DefaultDashRatio = 0.52f,
+		const float DefaultEndFadeRatio = 0.0f,
+		const float DefaultNodeRadiusCm = 36.0f)
+	{
+		UPackage* Pkg = nullptr;
+		UMaterial* Mat = CreateFreshMaterialAsset(AssetName, Pkg);
+		Mat->TwoSided = true;
+
+		UMaterialExpressionTextureCoordinate* TexCoord0 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -960, -60);
+		TexCoord0->CoordinateIndex = 0;
+		UMaterialExpressionTextureCoordinate* TexCoord1 = AddExpr<UMaterialExpressionTextureCoordinate>(Mat, -960, 30);
+		TexCoord1->CoordinateIndex = 1;
+		UMaterialExpressionTime* TimeNode = AddExpr<UMaterialExpressionTime>(Mat, -960, 120);
+		UMaterialExpressionVertexColor* VertColor = AddExpr<UMaterialExpressionVertexColor>(Mat, -700, -340);
+
+		UMaterialExpressionVectorParameter* TintColorParam = AddVectorParam(Mat, TEXT("TintColor"), FLinearColor::White, -700, -200);
+		UMaterialExpressionScalarParameter* EmissiveStrengthParam = AddScalarParam(Mat, TEXT("EmissiveStrength"), DefaultEmissive, -700, -40);
+		UMaterialExpressionScalarParameter* OpacityParam = AddScalarParam(Mat, TEXT("Opacity"), DefaultOpacity, -700, 50);
+		UMaterialExpressionScalarParameter* AnimSpeedParam = AddScalarParam(Mat, TEXT("AnimSpeed"), DefaultAnimSpeed, -700, 140);
+		UMaterialExpressionScalarParameter* ScaleUVParam = AddScalarParam(Mat, TEXT("ScaleUV"), DefaultScaleUV, -700, 230);
+		UMaterialExpressionScalarParameter* PatternModeParam = AddScalarParam(Mat, TEXT("PatternMode"), DefaultPatternMode, -700, 320);
+		UMaterialExpressionScalarParameter* DashRatioParam = AddScalarParam(Mat, TEXT("DashRatio"), DefaultDashRatio, -700, 410);
+		UMaterialExpressionScalarParameter* EndFadeRatioParam = AddScalarParam(Mat, TEXT("EndFadeRatio"), DefaultEndFadeRatio, -700, 500);
+		UMaterialExpressionScalarParameter* NodeRadiusParam = AddScalarParam(Mat, TEXT("NodeRadiusCm"), DefaultNodeRadiusCm, -700, 590);
+
+		UMaterialExpressionCustom* CustomNode = AddExpr<UMaterialExpressionCustom>(Mat, -360, 120);
+		CustomNode->Description = CustomDesc;
+		CustomNode->OutputType = CMOT_Float4;
+		CustomNode->Inputs.Empty();
+		AddCustomInput(CustomNode, TEXT("UV"), TexCoord0);
+		AddCustomInput(CustomNode, TEXT("UV1"), TexCoord1);
+		AddCustomInput(CustomNode, TEXT("Time"), TimeNode);
+		AddCustomInput(CustomNode, TEXT("AnimSpeed"), AnimSpeedParam);
+		AddCustomInput(CustomNode, TEXT("ScaleUV"), ScaleUVParam);
+		AddCustomInput(CustomNode, TEXT("PatternMode"), PatternModeParam);
+		AddCustomInput(CustomNode, TEXT("DashRatio"), DashRatioParam);
+		AddCustomInput(CustomNode, TEXT("EndFadeRatio"), EndFadeRatioParam);
+		AddCustomInput(CustomNode, TEXT("NodeRadiusCm"), NodeRadiusParam);
+		AddCustomInput(CustomNode, TEXT("BaseColor"), VertColor);
+		AddCustomInput(CustomNode, TEXT("TintColor"), TintColorParam);
+		CustomNode->Code = HlslCode;
+
+		UMaterialExpressionComponentMask* RGBMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 40);
+		RGBMask->R = 1; RGBMask->G = 1; RGBMask->B = 1; RGBMask->A = 0;
+		RGBMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionComponentMask* AlphaMask = AddExpr<UMaterialExpressionComponentMask>(Mat, -120, 180);
+		AlphaMask->R = 0; AlphaMask->G = 0; AlphaMask->B = 0; AlphaMask->A = 1;
+		AlphaMask->Input.Connect(0, CustomNode);
+
+		UMaterialExpressionMultiply* RawEmissive = AddExpr<UMaterialExpressionMultiply>(Mat, 80, -40);
+		RawEmissive->A.Connect(0, RGBMask);
+		RawEmissive->B.Connect(0, EmissiveStrengthParam);
+
+		UMaterialExpression* AdaptedEmissive = WrapWithEyeAdaptationInverse(Mat, RawEmissive, 280, -40);
+
+		UMaterialExpressionMultiply* FinalOpacity = AddExpr<UMaterialExpressionMultiply>(Mat, 120, 160);
+		FinalOpacity->A.Connect(0, AlphaMask);
+		FinalOpacity->B.Connect(0, OpacityParam);
+
+		UMaterialEditorOnlyData* EditorData = Mat->GetEditorOnlyData();
+		EditorData->EmissiveColor.Connect(0, AdaptedEmissive);
+		EditorData->Opacity.Connect(0, FinalOpacity);
+
+		return FinalizeAndSaveMaterial(Mat, Pkg);
+	}
+
+	/**
+	 * 13.2) PathTracer 条带 4 — 霓虹高能白芯发光管（M_RVD_Ribbon_NeonGlow）：
+	 * 高能过曝纯白细芯 + 指数平滑彩色霓虹外光晕 + 可选柔呼吸脉冲与起止渐隐（适配尖折/斜切/圆角/洋红高能带）。
+	 */
+	static bool BuildRibbonNeonGlowMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float centerDist = abs(saturate(UV.y) - 0.5) * 2.0;\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float core = 1.0 - smoothstep(0.08, 0.30, centerDist);\n"
+			"float innerGlow = exp(-centerDist * 2.55) * (1.0 - smoothstep(0.76, 1.0, centerDist));\n"
+			"float outerAura = exp(-centerDist * 1.45) * (1.0 - smoothstep(0.55, 1.0, centerDist)) * 0.42;\n"
+			"float uScaled = UV.x * max(ScaleUV, 0.1);\n"
+			"float pulseAct = step(0.01, abs(AnimSpeed));\n"
+			"float breath = 1.0 + 0.14 * sin(uScaled * 2.6 - Time * AnimSpeed * 2.4) * pulseAct;\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotCore = lerp(baseCol, float3(1.0, 0.99, 0.98), 0.90);\n"
+			"float3 outRGB = lerp(baseCol * 1.15, hotCore, saturate(core * 0.92 + innerGlow * 0.15)) * (0.95 + core * 1.45) * breath;\n"
+			"float alpha = saturate((core * 0.96 + innerGlow * 0.72 + outerAura) * endFade);\n"
+			"return float4(outRGB, alpha);\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_NeonGlowCore"), Code, 1.32f, 0.94f, 0.65f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f);
+	}
+
+	/**
+	 * 13.3) PathTracer 条带 5 — 彗星能量脉冲巡航线（M_RVD_Ribbon_CometPulse）：
+	 * 精致纤细高能导航底丝 + 基于 UV1.x 全路径进度高速单向掠过的耀眼白青彗星光团与长衰减尾焰。
+	 */
+	static bool BuildRibbonCometPulseMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float centerDist = abs(saturate(UV.y) - 0.5) * 2.0;\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float wireCore = 1.0 - smoothstep(0.04, 0.16, centerDist);\n"
+			"float wireHalo = exp(-centerDist * 4.2) * (1.0 - smoothstep(0.60, 0.98, centerDist)) * 0.42;\n"
+			"float uTicks = UV.x * 5.0 * max(ScaleUV, 0.2);\n"
+			"float tickFilter = 1.0 - smoothstep(0.18, 0.50, fwidth(uTicks));\n"
+			"float microBead = (0.78 + 0.22 * cos(uTicks * 6.28318)) * tickFilter + (1.0 - tickFilter);\n"
+			"float speed = (abs(AnimSpeed) > 0.01) ? AnimSpeed : 0.65;\n"
+			"float head1 = frac(Time * speed * 0.42);\n"
+			"float behind1 = frac(head1 - prog);\n"
+			"float headBurst1 = exp(-behind1 * 24.0) * smoothstep(0.0, 0.012, behind1) * (1.0 - smoothstep(0.12, 0.88, centerDist));\n"
+			"float tail1 = exp(-behind1 * 5.8) * (1.0 - smoothstep(0.55, 0.95, behind1)) * (1.0 - smoothstep(0.08, 0.46, centerDist));\n"
+			"float head2 = frac(head1 + 0.5);\n"
+			"float behind2 = frac(head2 - prog);\n"
+			"float headBurst2 = exp(-behind2 * 28.0) * smoothstep(0.0, 0.012, behind2) * (1.0 - smoothstep(0.10, 0.68, centerDist)) * 0.72;\n"
+			"float tail2 = exp(-behind2 * 7.5) * (1.0 - smoothstep(0.45, 0.90, behind2)) * (1.0 - smoothstep(0.06, 0.36, centerDist)) * 0.55;\n"
+			"float cometCore = saturate(headBurst1 + headBurst2);\n"
+			"float cometTail = saturate(tail1 + tail2);\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotWhite = lerp(baseCol, float3(0.96, 0.995, 1.0), 0.92);\n"
+			"float lum = 0.82 * microBead + wireCore * 0.55 + cometTail * 1.10 + cometCore * 2.15;\n"
+			"float whiteMix = saturate(wireCore * 0.42 + cometTail * 0.55 + cometCore * 0.95);\n"
+			"float3 outRGB = lerp(baseCol, hotWhite, whiteMix) * lum;\n"
+			"float alpha = saturate((wireCore * 0.85 * microBead + wireHalo + cometTail * 0.78 + cometCore * 0.96) * endFade);\n"
+			"return float4(outRGB, alpha);\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_CometEnergyPulse"), Code, 1.25f, 0.94f, 0.85f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f);
+	}
+
+	/**
+	 * 13.4) PathTracer 条带 6 — 拐点信标串联折线（M_RVD_Ribbon_CornerNodes）：
+	 * 参考 PathTracer CornerPointsWithLine：纯单层 UV1.y 物理距离在真实拐角与起止点绘出高亮空心圆环+发光圆心，节点间细亮电子线串联。
+	 */
+	static bool BuildRibbonCornerNodesMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float centerDist = abs(saturate(UV.y) - 0.5) * 2.0;\n"
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float dNode = max(UV1.y, 0.0);\n"
+			"float nodeR = max(NodeRadiusCm, 8.0);\n"
+			"float r = dNode / nodeR;\n"
+			"float rAA = max(fwidth(r) * 1.15, 0.035);\n"
+			"float nodeCore = 1.0 - smoothstep(0.32 - rAA, 0.32 + rAA, r);\n"
+			"float nodeRing = 1.0 - smoothstep(0.11, 0.11 + rAA * 1.6, abs(r - 0.78));\n"
+			"float nodeAura = exp(-r * 1.75) * (1.0 - smoothstep(0.85, 1.55, r)) * 0.48;\n"
+			"float nodeBreath = 0.88 + 0.12 * sin(Time * max(abs(AnimSpeed), 0.5) * 3.2);\n"
+			"float outsideRing = smoothstep(0.76, 0.96, r);\n"
+			"float wireLine = (1.0 - smoothstep(0.045, 0.16, centerDist)) * outsideRing;\n"
+			"float wireHalo = exp(-centerDist * 4.5) * outsideRing * 0.32;\n"
+			"float uFlow = UV.x * 2.0 * max(ScaleUV, 0.2) - Time * AnimSpeed;\n"
+			"float wireDetail = 1.0 - smoothstep(0.16, 0.48, fwidth(uFlow));\n"
+			"float pulsePhase = frac(uFlow);\n"
+			"float wirePulse = smoothstep(0.0, 0.16, pulsePhase) * (1.0 - smoothstep(0.16, 0.46, pulsePhase)) * wireDetail;\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotWhite = lerp(baseCol, float3(0.95, 0.995, 1.0), 0.88);\n"
+			"float nodeHit = saturate(nodeCore + nodeRing * 0.95);\n"
+			"float lum = 0.82 + wirePulse * wireLine * 0.75 + nodeHit * 1.35 * nodeBreath;\n"
+			"float whiteMix = saturate(wireLine * 0.38 + wirePulse * wireLine * 0.45 + nodeCore * 0.92 + nodeRing * 0.76);\n"
+			"float3 outRGB = lerp(baseCol, hotWhite, whiteMix) * lum;\n"
+			"float alpha = saturate((wireLine * 0.86 + wireHalo + nodeCore * 0.96 + nodeRing * 0.92 + nodeAura) * endFade);\n"
+			"return float4(outRGB, alpha);\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_CornerNodesConnector"), Code, 1.22f, 0.94f, 0.75f, 1.0f, 0.0f, 0.52f, 0.0f, 36.0f);
+	}
+
+	/**
+	 * 13.5) PathTracer 条带 7 — 战术长短点划线（M_RVD_Ribbon_DashDot）：
+	 * 经典工程/战术长胶囊划线 + 饱满发光圆点交替流动（— · — ·），抗锯齿且自带 fwidth 远景滤波。
+	 */
+	static bool BuildRibbonDashDotMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float uScaled = UV.x * 1.55 * max(ScaleUV, 0.15);\n"
+			"float uDeriv = fwidth(uScaled);\n"
+			"float detailW = 1.0 - smoothstep(0.14, 0.44, uDeriv);\n"
+			"float u = frac(uScaled - Time * AnimSpeed);\n"
+			"float v = (saturate(UV.y) - 0.5) * 2.0;\n"
+			"float aa = max(max(uDeriv, fwidth(v)) * 0.9, 0.025);\n"
+			"float dashHalf = lerp(0.15, 0.26, clamp(DashRatio, 0.15, 0.88));\n"
+			"float2 pDash = float2(max(abs(u - 0.32) - dashHalf, 0.0) * 2.2, v * 0.95);\n"
+			"float dDash = length(pDash) - 0.24;\n"
+			"float dashMask = 1.0 - smoothstep(-aa, aa, dDash);\n"
+			"float2 pDot = float2((u - 0.80) * 2.2, v * 0.95);\n"
+			"float dDot = length(pDot) - 0.24;\n"
+			"float dotMask = 1.0 - smoothstep(-aa, aa, dDot);\n"
+			"float shapeMask = saturate(dashMask + dotMask);\n"
+			"float halo = (exp(-max(dDash, 0.0) * 4.5) + exp(-max(dDot, 0.0) * 4.5)) * 0.36 * (1.0 - smoothstep(0.75, 1.0, abs(v)));\n"
+			"float farBand = (1.0 - smoothstep(0.18, 0.45, abs(v))) * 0.58;\n"
+			"float finalMask = lerp(farBand, saturate(shapeMask + halo), detailW);\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotCore = lerp(baseCol, float3(1.0, 0.98, 0.94), 0.78);\n"
+			"float3 outRGB = lerp(baseCol, hotCore, saturate(shapeMask * 0.65 * detailW + 0.15)) * (0.95 + shapeMask * 0.55 * detailW);\n"
+			"return float4(outRGB, saturate(finalMask * endFade));\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_DashDotTactical"), Code, 1.20f, 0.94f, 0.55f, 1.0f, 0.0f, 0.55f, 0.0f, 36.0f);
+	}
+
+	/**
+	 * 13.6) PathTracer 条带 8 — 空心几何符号阵列线（M_RVD_Ribbon_SymbolArray）：
+	 * PatternMode 0=空心圆环○ / 1=空心菱形◇ / 2=空心方框□ / 3=发光圆珠链●（DotWay），100% 复刻 PathTracer 右侧符号轨迹阵列。
+	 */
+	static bool BuildRibbonSymbolArrayMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float uScaled = UV.x * 2.6 * max(ScaleUV, 0.15);\n"
+			"float uDeriv = fwidth(uScaled);\n"
+			"float detailW = 1.0 - smoothstep(0.16, 0.48, uDeriv);\n"
+			"float2 p = float2(frac(uScaled - Time * AnimSpeed) - 0.5, saturate(UV.y) - 0.5) * 2.0;\n"
+			"float aa = max(max(uDeriv, fwidth(p.y)) * 0.95, 0.032);\n"
+			"float pMode = floor(PatternMode + 0.5);\n"
+			"float sizeR = lerp(0.42, 0.62, clamp(DashRatio, 0.15, 0.88));\n"
+			"float stroke = 0.11;\n"
+			"float d = 1.0;\n"
+			"if (pMode < 0.5)\n"
+			"{\n"
+			"    d = abs(length(p) - sizeR * 0.86) - stroke;\n"
+			"}\n"
+			"else if (pMode < 1.5)\n"
+			"{\n"
+			"    d = abs((abs(p.x) + abs(p.y)) - sizeR * 1.12) - stroke * 1.15;\n"
+			"}\n"
+			"else if (pMode < 2.5)\n"
+			"{\n"
+			"    d = abs(max(abs(p.x), abs(p.y)) - sizeR * 0.82) - stroke;\n"
+			"}\n"
+			"else\n"
+			"{\n"
+			"    d = length(p) - sizeR * 0.72;\n"
+			"}\n"
+			"float symMask = 1.0 - smoothstep(-aa, aa, d);\n"
+			"float symHalo = exp(-max(d, 0.0) * 4.8) * 0.36 * (1.0 - smoothstep(0.76, 1.0, abs(p.y)));\n"
+			"float farBand = (1.0 - smoothstep(0.30, 0.75, abs(p.y))) * 0.45;\n"
+			"float finalMask = lerp(farBand, saturate(symMask + symHalo), detailW);\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotCore = lerp(baseCol, float3(1.0, 0.98, 0.92), 0.80);\n"
+			"float3 outRGB = lerp(baseCol, hotCore, saturate(symMask * 0.68 * detailW + 0.14)) * (0.95 + symMask * 0.62 * detailW);\n"
+			"return float4(outRGB, saturate(finalMask * endFade));\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_HollowSymbolArray"), Code, 1.24f, 0.95f, 0.50f, 1.0f, 0.0f, 0.55f, 0.0f, 36.0f);
+	}
+
+	/**
+	 * 13.7) PathTracer 条带 9 — 纤细战术小箭头阵列（M_RVD_Ribbon_SlimArrow）：
+	 * PatternMode 0=带箭杆纤细矢量箭头 → → →；PatternMode >=1=紧凑密集迷你双 V 箭头 » » »。
+	 */
+	static bool BuildRibbonSlimArrowMaterial(const FString& AssetName)
+	{
+		const TCHAR* Code = TEXT(
+			"float prog = saturate(UV1.x);\n"
+			"float fadeSpan = clamp(EndFadeRatio, 0.0, 0.45);\n"
+			"float endFade = (fadeSpan > 0.002) ? (smoothstep(0.0, fadeSpan, prog) * smoothstep(0.0, fadeSpan, 1.0 - prog)) : 1.0;\n"
+			"float uScaled = UV.x * 2.4 * max(ScaleUV, 0.15);\n"
+			"float uDeriv = fwidth(uScaled);\n"
+			"float detailW = 1.0 - smoothstep(0.16, 0.48, uDeriv);\n"
+			"float2 p = float2(frac(uScaled - Time * AnimSpeed) - 0.5, saturate(UV.y) - 0.5) * 2.0;\n"
+			"float aa = max(max(uDeriv, fwidth(p.y)) * 0.95, 0.030);\n"
+			"float pMode = floor(PatternMode + 0.5);\n"
+			"float d = 1.0;\n"
+			"if (pMode < 0.5)\n"
+			"{\n"
+			"    float dShaft = length(float2(max(abs(p.x + 0.08) - 0.44, 0.0), p.y)) - 0.085;\n"
+			"    float2 q = float2(p.x, abs(p.y));\n"
+			"    float2 a = float2(0.44, 0.0);\n"
+			"    float2 b = float2(0.02, 0.42);\n"
+			"    float2 ab = b - a;\n"
+			"    float hProj = saturate(dot(q - a, ab) / dot(ab, ab));\n"
+			"    float dHead = length(q - (a + ab * hProj)) - 0.088;\n"
+			"    d = min(dShaft, dHead);\n"
+			"}\n"
+			"else\n"
+			"{\n"
+			"    float2 q1 = float2(p.x, abs(p.y));\n"
+			"    float2 a1 = float2(0.46, 0.0); float2 b1 = float2(-0.02, 0.48);\n"
+			"    float2 ab1 = b1 - a1;\n"
+			"    float d1 = length(q1 - (a1 + ab1 * saturate(dot(q1 - a1, ab1) / dot(ab1, ab1)))) - 0.095;\n"
+			"    float2 a2 = float2(-0.02, 0.0); float2 b2 = float2(-0.50, 0.48);\n"
+			"    float2 ab2 = b2 - a2;\n"
+			"    float d2 = length(q1 - (a2 + ab2 * saturate(dot(q1 - a2, ab2) / dot(ab2, ab2)))) - 0.095;\n"
+			"    d = min(d1, d2);\n"
+			"}\n"
+			"float arrowMask = 1.0 - smoothstep(-aa, aa, d);\n"
+			"float arrowHalo = exp(-max(d, 0.0) * 5.0) * 0.36 * (1.0 - smoothstep(0.75, 1.0, abs(p.y)));\n"
+			"float farBand = (1.0 - smoothstep(0.24, 0.66, abs(p.y))) * 0.48;\n"
+			"float finalMask = lerp(farBand, saturate(arrowMask + arrowHalo), detailW);\n"
+			"float3 baseCol = max(BaseColor.rgb * TintColor.rgb, float3(0.03, 0.03, 0.03));\n"
+			"float3 hotCore = lerp(baseCol, float3(1.0, 0.99, 0.95), 0.82);\n"
+			"float3 outRGB = lerp(baseCol, hotCore, saturate(arrowMask * 0.72 * detailW + 0.14)) * (0.95 + arrowMask * 0.65 * detailW);\n"
+			"return float4(outRGB, saturate(finalMask * endFade));\n"
+		);
+		return BuildProceduralPathTracerRibbonMaterial(AssetName, TEXT("RVD_Ribbon_SlimArrowTrail"), Code, 1.24f, 0.95f, 0.62f, 1.0f, 0.0f, 0.55f, 0.0f, 36.0f);
+	}
+
+	/**
 	 * 14) 3D 管道示例 2 — 双螺旋 DNA 能量流光管道（M_RVD_PipeEnergy_Helix）：
 	 * 结合管壁 Fresnel 立体高光与双股沿轴向旋转缠绕的高能流光螺旋带。
 	 */
@@ -1348,6 +1673,66 @@ namespace RVDMatBuilderInternal
 			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_WarningChevron.M_RVD_RibbonFlow_WarningChevron"),
 			FLinearColor(0.98f, 0.44f, 0.14f, 1.0f), 0.96f, 0.88f, 0.65f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
 
+		AddPreset(TEXT("Ribbon_NeonAmber"), TEXT("琥珀霓虹电弧折线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,霓虹,电弧,折线,发光,琥珀,黄,pathtracer,neon,glow,amber"),
+			TEXT("参考 PathTracer 霓虹折线：过曝纯白电弧细芯 + 饱满琥珀发光光晕，兼容尖角/斜切/圆角"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_NeonGlow.M_RVD_Ribbon_NeonGlow"),
+			FLinearColor(1.0f, 0.66f, 0.12f, 1.0f), 1.35f, 0.94f, 0.65f, 1.0f, ERVDRibbonPatternMode::Solid);
+
+		AddPreset(TEXT("Ribbon_NeonElectricBlue"), TEXT("电光蓝锐角霓虹线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,霓虹,电光,电流,蓝,锐角,折线,pathtracer,neon,electric,blue"),
+			TEXT("参考 PathTracer 电光折线：极亮白青核心 + 锐利电光蓝光晕，科技轨迹感十足"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_NeonGlow.M_RVD_Ribbon_NeonGlow"),
+			FLinearColor(0.14f, 0.72f, 1.0f, 1.0f), 1.38f, 0.94f, 0.80f, 1.0f, ERVDRibbonPatternMode::Solid);
+
+		AddPreset(TEXT("Ribbon_NeonMagenta"), TEXT("洋红超亮霓虹流光带"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,霓虹,洋红,粉紫,高亮,炫彩,pathtracer,neon,magenta,pink"),
+			TEXT("参考 PathTracer 高能洋红宽霓虹带：超亮纯白芯 + 炫彩品红光晕，自交零穿模"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_NeonGlow.M_RVD_Ribbon_NeonGlow"),
+			FLinearColor(1.0f, 0.16f, 0.78f, 1.0f), 1.42f, 0.95f, 0.70f, 1.0f, ERVDRibbonPatternMode::Solid);
+
+		AddPreset(TEXT("Ribbon_StartEndFade"), TEXT("起止渐隐丝滑导航带"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,渐隐,淡入淡出,丝带,柔和,青绿,pathtracer,fade,translucent,soft"),
+			TEXT("参考 PathTracer StartAndEndTranslucent：起止端按 UV1.x 平滑渐隐透明，柔和引导丝带"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
+			FLinearColor(0.16f, 0.88f, 0.76f, 1.0f), 1.05f, 0.86f, 0.45f, 1.0f, ERVDRibbonPatternMode::Solid);
+
+		AddPreset(TEXT("Ribbon_CometPulse"), TEXT("彗星能量脉冲巡航线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,彗星,脉冲,光团,巡航,拖尾,能量,pathtracer,comet,pulse,tracer"),
+			TEXT("参考 PathTracer 脉冲巡航线：精致纤细底丝 + 高亮白青彗星光团带长尾焰沿全线高速掠过"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CometPulse.M_RVD_Ribbon_CometPulse"),
+			FLinearColor(0.16f, 0.82f, 1.0f, 1.0f), 1.28f, 0.94f, 0.85f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_CornerNodes"), TEXT("拐点信标串联折线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,拐点,节点,信标,折线,连线,pathtracer,corner,node,beacon"),
+			TEXT("参考 PathTracer CornerPointsWithLine：纯 UV1.y 距离着色，每个真实拐角亮起圆环信标，中间细脉冲线串联"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CornerNodes.M_RVD_Ribbon_CornerNodes"),
+			FLinearColor(0.28f, 0.92f, 1.0f, 1.0f), 1.25f, 0.94f, 0.75f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_DashDotTactical"), TEXT("战术长短点划线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,点划线,战术,长短线,虚点,工程,pathtracer,dashdot,morse,tactical"),
+			TEXT("参考 PathTracer 战术虚点线：圆头长胶囊短划线与饱满发光圆点交替流动（— · — ·）"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_DashDot.M_RVD_Ribbon_DashDot"),
+			FLinearColor(1.0f, 0.74f, 0.18f, 1.0f), 1.22f, 0.94f, 0.55f, 1.0f, ERVDRibbonPatternMode::Dashed);
+
+		AddPreset(TEXT("Ribbon_HollowRings"), TEXT("空心圆环符号阵列线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,圆环,空心圆,符号,阵列,pathtracer,ring,circle,symbol,trail"),
+			TEXT("参考 PathTracer 右侧符号阵列：规整发光空心圆环 ○ ○ ○ 沿路径等距流动"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SymbolArray.M_RVD_Ribbon_SymbolArray"),
+			FLinearColor(1.0f, 0.76f, 0.22f, 1.0f), 1.24f, 0.95f, 0.50f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
+		AddPreset(TEXT("Ribbon_HollowDiamonds"), TEXT("空心菱形符号阵列线"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,菱形,方块,空心,符号,阵列,pathtracer,diamond,square,symbol,trail"),
+			TEXT("参考 PathTracer 右侧符号阵列：锐利发光空心菱形 ◇ ◇ ◇ 沿路径等距流动"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SymbolArray.M_RVD_Ribbon_SymbolArray"),
+			FLinearColor(1.0f, 0.62f, 0.18f, 1.0f), 1.24f, 0.95f, 0.50f, 1.0f, ERVDRibbonPatternMode::Dashed);
+
+		AddPreset(TEXT("Ribbon_SlimArrows"), TEXT("纤细战术小箭头阵列"), ERVDMaterialCategory::Ribbon,
+			TEXT("条带,小箭头,纤细,箭头,方向,战术,pathtracer,slim,arrow,tactical"),
+			TEXT("参考 PathTracer 细箭头阵列：精致带杆矢量小箭头 → → → 沿路径指示流向"),
+			TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SlimArrow.M_RVD_Ribbon_SlimArrow"),
+			FLinearColor(1.0f, 0.80f, 0.28f, 1.0f), 1.24f, 0.95f, 0.62f, 1.0f, ERVDRibbonPatternMode::FlowChevron);
+
 		// ---- 3D 管道类 (2) ----
 		AddPreset(TEXT("Pipe_EnergyPulse"), TEXT("立体能量脉冲3D管道"), ERVDMaterialCategory::Pipe,
 			TEXT("管道,3D,能量,脉冲,管线,pipe,tube,energy,pulse"),
@@ -1464,7 +1849,7 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 {
 	using namespace RVDMatBuilderInternal;
 
-	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 开始构建 RuntimeVectorDrawing 插件内置 16 套材质资产与关键字预设 DataTable..."));
+	UE_LOG(LogRVDMaterialBuilder, Log, TEXT("[RVDMatBuilder] 开始构建 RuntimeVectorDrawing 插件内置 22 套材质资产与关键字预设 DataTable..."));
 
 	int32 SavedCount = 0;
 	auto RunStep = [&SavedCount](const bool bOk) -> bool
@@ -1481,6 +1866,12 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 	bAllOk &= RunStep(BuildRibbonFlowMaterial(TEXT("M_RVD_RibbonFlow_ThroughWall"), true));
 	bAllOk &= RunStep(BuildRibbonLaserPulseMaterial(TEXT("M_RVD_RibbonFlow_LaserPulse")));
 	bAllOk &= RunStep(BuildRibbonWarningChevronMaterial(TEXT("M_RVD_RibbonFlow_WarningChevron")));
+	bAllOk &= RunStep(BuildRibbonNeonGlowMaterial(TEXT("M_RVD_Ribbon_NeonGlow")));
+	bAllOk &= RunStep(BuildRibbonCometPulseMaterial(TEXT("M_RVD_Ribbon_CometPulse")));
+	bAllOk &= RunStep(BuildRibbonCornerNodesMaterial(TEXT("M_RVD_Ribbon_CornerNodes")));
+	bAllOk &= RunStep(BuildRibbonDashDotMaterial(TEXT("M_RVD_Ribbon_DashDot")));
+	bAllOk &= RunStep(BuildRibbonSymbolArrayMaterial(TEXT("M_RVD_Ribbon_SymbolArray")));
+	bAllOk &= RunStep(BuildRibbonSlimArrowMaterial(TEXT("M_RVD_Ribbon_SlimArrow")));
 	bAllOk &= RunStep(BuildPipeEnergyMaterial(TEXT("M_RVD_PipeEnergy")));
 	bAllOk &= RunStep(BuildPipeHelixMaterial(TEXT("M_RVD_PipeEnergy_Helix")));
 	bAllOk &= RunStep(BuildPolygonZoneMaterial(TEXT("M_RVD_PolygonZone")));
@@ -1502,7 +1893,7 @@ bool URVDMaterialAssetsBuilderCommandlet::RebuildAllBuiltInMaterials(int32* OutS
 
 	if (!bAllOk)
 	{
-		UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 部分内置材质或预设表构建失败（材质成功 %d/16）！"), SavedCount);
+		UE_LOG(LogRVDMaterialBuilder, Error, TEXT("[RVDMatBuilder] 部分内置材质或预设表构建失败（材质成功 %d/22）！"), SavedCount);
 		return false;
 	}
 

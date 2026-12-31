@@ -475,11 +475,17 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 
 bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 {
-	const TCHAR* ExpectedPaths[16] = {
+	const TCHAR* ExpectedPaths[22] = {
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow.M_RVD_RibbonFlow"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_ThroughWall.M_RVD_RibbonFlow_ThroughWall"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_LaserPulse.M_RVD_RibbonFlow_LaserPulse"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_RibbonFlow_WarningChevron.M_RVD_RibbonFlow_WarningChevron"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_NeonGlow.M_RVD_Ribbon_NeonGlow"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CometPulse.M_RVD_Ribbon_CometPulse"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_CornerNodes.M_RVD_Ribbon_CornerNodes"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_DashDot.M_RVD_Ribbon_DashDot"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SymbolArray.M_RVD_Ribbon_SymbolArray"),
+		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_Ribbon_SlimArrow.M_RVD_Ribbon_SlimArrow"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy.M_RVD_PipeEnergy"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PipeEnergy_Helix.M_RVD_PipeEnergy_Helix"),
 		TEXT("/RuntimeVectorDrawing/Materials/M_RVD_PolygonZone.M_RVD_PolygonZone"),
@@ -509,6 +515,14 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 				float DefaultDashRatio = -1.0f;
 				TestTrue(TEXT("条带材质必须暴露 PatternMode 参数以支持虚线/圆点/实线切换"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("PatternMode")), DefaultPatternMode));
 				TestTrue(TEXT("条带材质必须暴露 DashRatio 参数"), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("DashRatio")), DefaultDashRatio));
+			}
+			if (FCString::Strstr(Path, TEXT("M_RVD_Ribbon_")) != nullptr)
+			{
+				TestTrue(TEXT("PathTracer 风格条带材质应启用 TwoSided"), static_cast<bool>(Mat->TwoSided));
+				float DefaultEndFade = -1.0f;
+				float DefaultNodeR = -1.0f;
+				TestTrue(FString::Printf(TEXT("条带材质 %s 必须暴露 EndFadeRatio 参数以支持起止渐隐"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("EndFadeRatio")), DefaultEndFade));
+				TestTrue(FString::Printf(TEXT("条带材质 %s 必须暴露 NodeRadiusCm 参数"), Path), Mat->GetScalarParameterValue(FMaterialParameterInfo(TEXT("NodeRadiusCm")), DefaultNodeR));
 			}
 			if (FCString::Strstr(Path, TEXT("PolygonWall")) != nullptr)
 			{
@@ -548,10 +562,10 @@ bool FRVDBuiltInMaterialsCheckTest::RunTest(const FString& Parameters)
 	UDataTable* PresetTable = URVDMaterialPresetLibrary::GetDefaultMaterialPresetTable();
 	if (TestNotNull(TEXT("内置材质预设表 DT_RVD_MaterialPresets 必须存在且可加载"), PresetTable))
 	{
-		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 20 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
-			PresetTable->GetRowMap().Num() >= 20);
+		TestTrue(FString::Printf(TEXT("DT_RVD_MaterialPresets 应至少包含 30 条预设(实际=%d)"), PresetTable->GetRowMap().Num()),
+			PresetTable->GetRowMap().Num() >= 30);
 
-		const TCHAR* SearchTerms[7] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("频谱"), TEXT("螺旋") };
+		const TCHAR* SearchTerms[12] = { TEXT("雷达"), TEXT("蜂窝"), TEXT("激光"), TEXT("光针"), TEXT("智慧城市"), TEXT("频谱"), TEXT("霓虹"), TEXT("彗星"), TEXT("拐点"), TEXT("点划线"), TEXT("圆环"), TEXT("小箭头") };
 		for (const TCHAR* Term : SearchTerms)
 		{
 			TArray<FRVDMaterialPresetRow> Matches;
@@ -616,12 +630,58 @@ bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
 				ShapeActor->LastActiveSectionCount, 4);
 		}
 
-		// 验证条带线预设只有 1 个主网格段，不产生任何实体顶点光束段
+		// 验证全部 10 套条带内置材质风格（含 6 套 PathTracer 扩充风格）与 45° 斜切角均可正常重建且严格保持 1 个活跃段
+		const ERVDRibbonMaterialStyle AllRibbonStyles[10] = {
+			ERVDRibbonMaterialStyle::FlowStandard,
+			ERVDRibbonMaterialStyle::ThroughWallXRay,
+			ERVDRibbonMaterialStyle::LaserDualRail,
+			ERVDRibbonMaterialStyle::WarningChevron,
+			ERVDRibbonMaterialStyle::NeonGlowCore,
+			ERVDRibbonMaterialStyle::CometEnergyPulse,
+			ERVDRibbonMaterialStyle::CornerNodesConnector,
+			ERVDRibbonMaterialStyle::DashDotTactical,
+			ERVDRibbonMaterialStyle::HollowSymbolTrail,
+			ERVDRibbonMaterialStyle::SlimArrowTrail
+		};
 		ShapeActor->ApplyEditorPreset(ERVDEditorShapePreset::RightAngle90);
-		TestEqual(TEXT("条带线预设活跃段数必须严格为 1（绝不在条带顶点实例化光柱）"), ShapeActor->LastActiveSectionCount, 1);
+		for (const ERVDRibbonMaterialStyle RibStyle : AllRibbonStyles)
+		{
+			ShapeActor->RibbonStyle.CustomMaterial.Reset();
+			ShapeActor->RibbonStyle.MaterialStyle = RibStyle;
+			ShapeActor->RibbonStyle.EndFadeRatio = (RibStyle == ERVDRibbonMaterialStyle::FlowStandard) ? 0.18f : 0.0f;
+			ShapeActor->RibbonStyle.CornerFilletRadiusCm = (RibStyle == ERVDRibbonMaterialStyle::NeonGlowCore) ? 120.0f : 0.0f;
+			ShapeActor->RibbonStyle.CornerArcSegments = (RibStyle == ERVDRibbonMaterialStyle::NeonGlowCore) ? 1 : 6;
+			TestTrue(FString::Printf(TEXT("条带材质风格 %d 重建应成功"), static_cast<int32>(RibStyle)), ShapeActor->RebuildShape());
+			TestEqual(FString::Printf(TEXT("条带风格 %d 活跃段数必须严格为 1（绝不在条带顶点实例化实体光柱）"), static_cast<int32>(RibStyle)),
+				ShapeActor->LastActiveSectionCount, 1);
+		}
 
-		// 按关键字从 DataTable 换肤验证
+		// 验证条带 UV1（X=归一化进度 [0,1], Y=到真实拐角物理距离 cm）与 45° 斜切倒角（CornerArcSegments=1）
+		{
+			const TArray<FVector> LPath = { FVector(0, 0, 0), FVector(600, 0, 0), FVector(600, 600, 0) };
+			FRVDRibbonStyle ChamferStyle;
+			ChamferStyle.WidthCm = 120.0f;
+			ChamferStyle.CornerFilletRadiusCm = 100.0f;
+			ChamferStyle.CornerArcSegments = 1;
+			ChamferStyle.bEnableEndArrowHead = false;
+			FRVDMeshData ChamferMesh;
+			TestTrue(TEXT("45°斜切倒角条带构建应成功"), FRVDGeometryBuilder::BuildRibbonMesh(LPath, ChamferStyle, ChamferMesh));
+			TestEqual(TEXT("条带 UV1 数量必须与顶点数量严格一致"), ChamferMesh.UV1.Num(), ChamferMesh.Vertices.Num());
+			float MinProg = 1.0f, MaxProg = 0.0f, MinCornerDist = 99999.0f;
+			for (const FVector2D& Uv1 : ChamferMesh.UV1)
+			{
+				MinProg = FMath::Min(MinProg, static_cast<float>(Uv1.X));
+				MaxProg = FMath::Max(MaxProg, static_cast<float>(Uv1.X));
+				MinCornerDist = FMath::Min(MinCornerDist, static_cast<float>(Uv1.Y));
+			}
+			TestTrue(FString::Printf(TEXT("条带 UV1.x 归一化进度应完整覆盖 [0,1] (min=%.2f, max=%.2f)"), MinProg, MaxProg), MinProg <= 0.05f && MaxProg >= 0.95f);
+			TestTrue(FString::Printf(TEXT("条带 UV1.y 在拐点/起止处应逼近 0cm (min=%.2f)"), MinCornerDist), MinCornerDist < 75.0f);
+		}
+
+		// 按关键字从 DataTable 换肤验证（含新增 PathTracer 关键字）
 		TestTrue(TEXT("按关键字 '蜂窝' 换肤应成功"), URVDMaterialPresetLibrary::ApplyMaterialPresetByKeywordToShapeActor(ShapeActor, TEXT("蜂窝")));
+		TestTrue(TEXT("按关键字 '彗星' 换肤应成功"), URVDMaterialPresetLibrary::ApplyMaterialPresetByKeywordToShapeActor(ShapeActor, TEXT("彗星")));
+		TestTrue(TEXT("按关键字 '拐点' 换肤应成功"), URVDMaterialPresetLibrary::ApplyMaterialPresetByKeywordToShapeActor(ShapeActor, TEXT("拐点")));
 	}
 
 	ARVDPOIActor* POIActor = EditorWorld->SpawnActor<ARVDPOIActor>();
