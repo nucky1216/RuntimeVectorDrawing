@@ -4,6 +4,8 @@
 >
 > 同时，插件内置基于 UE 反射与 `CustomThunk` 的**零依赖可选桥接节点**：若宿主项目已安装 `JsonLibrary`（`FJsonLibraryObject` / `FJsonLibraryList` / `FJsonLibraryValue`），或使用 UE 5.3 原生 `FJsonObjectWrapper`，抑或自定义 `USTRUCT`，均可**直接把结构体拖进蓝图引脚（或调用 C++ `SpawnFromStruct<T>`），连 `Stringify` 都不用手动连**（见 [§4.3 零依赖可选结构体自动桥接](#43-零依赖可选结构体自动桥接jsonlibrary--jsonobjectwrapper--自定义-ustruct)）。
 
+![全品类几何与 16 套内置材质全景总览](Images/overview_all_materials_and_geometries.jpg)
+
 ---
 
 ## 目录
@@ -27,7 +29,7 @@
    - [5.2 `URVDMaterialPresetLibrary`（DataTable 关键字查表换肤）](#52-urvdmaterialpresetlibrarydatatable-关键字查表换肤)
    - [5.3 `URVDVectorMeshComponent`（零额外 Actor 单组件多段渲染）](#53-urvdvectormeshcomponent零额外-actor-单组件多段渲染)
    - [5.4 `FRVDGeometryBuilder`（纯数学离屏/多线程几何构建）](#54-frvdgeometrybuilder纯数学离屏多线程几何构建)
-6. [内置 20 条材质预设 `PresetKey` 与关键字速查表](#6-内置-20-条材质预设-presetkey-与关键字速查表)
+6. [内置 20 条材质预设 `PresetKey`、实机图鉴与关键字速查表](#6-内置-20-条材质预设-presetkey实机图鉴与关键字速查表)
 
 ---
 
@@ -99,6 +101,9 @@
 | `customMaterial` | string | `""` | 自定义 UE 材质资产路径（软引用） |
 
 **完整示例：激光双轨核心流光宽条带**
+
+<img src="Images/mat_03_ribbon_laser_pulse.jpg" width="480" alt="M_RVD_RibbonFlow_LaserPulse 实机效果" />
+
 ```json
 {
   "type": "ribbon",
@@ -124,6 +129,9 @@
 - **常用样式字段**：`radiusCm`（管径半径）、`radialSegments`（圆周分段 `4~48`）、`cornerFilletRadiusCm`（3D 弯头倒角半径）、`capEnds`（封端盖）、`closedLoop`（闭合环管）、`smoothSpline`、`color` / `startColor` / `endColor`、`animSpeed`、`emissiveStrength`、`opacity`、`heightOffsetCm`、`customMaterial`。
 
 **完整示例：双螺旋 DNA 能量 3D 立体爬升管道**
+
+<img src="Images/mat_06_pipe_helix.jpg" width="480" alt="M_RVD_PipeEnergy_Helix 实机效果" />
+
 ```json
 {
   "type": "pipe",
@@ -164,6 +172,9 @@
 | `fillMaterial` / `wallMaterial` / `outlineMaterial` | string | `""` | 分别覆写底面/围墙/边框自定义材质路径 |
 
 **完整示例：智慧城市光针频谱边界围墙（1:1 复刻风格，凹 L 形 6 个真实转角自动生成墙角光针与柔光柱，表面内置随机跳动音乐频谱像素块）**
+
+<img src="Images/mat_15_wall_city_boundary.jpg" width="480" alt="M_RVD_PolygonWall_CityBoundary 实机效果" />
+
 ```json
 {
   "type": "polygon",
@@ -203,6 +214,9 @@
 | `fillAnimSpeed` | number | `0.45` | 极坐标雷达扇面旋转扫描速度 |
 
 **示例 A：椭圆形极坐标旋转雷达扫描 + 垂直光柱幕帘围墙**
+
+<img src="Images/mat_14_wall_energy_curtain.jpg" width="480" alt="椭圆雷达扫描 + 垂直能量光柱幕帘围墙 实机效果" />
+
 ```json
 {
   "type": "ellipse",
@@ -225,6 +239,9 @@
 ```
 
 **示例 B：空心圆环警戒隔离带（带内外双层 45° 斜纹警示围墙）**
+
+<img src="Images/mat_11_wall_hazard_stripe.jpg" width="480" alt="空心圆环双层 45° 斜纹警示围墙 实机效果" />
+
 ```json
 {
   "type": "circle",
@@ -247,6 +264,8 @@
 
 - **必填字段**：`"type": "poi"`、`"location"`（或 `"position"`）
 - **常用样式字段**：`title`、`subtitle`、`color` / `accentColor`、`pinHeightCm`、`anchorRadiusCm`、`iconPixelSize`、`pulseSpeed`、`showAnchorPinMesh`、`enableClickHit`、`iconTexture`（贴图资产路径）、`customMaterial`。
+
+<img src="Images/mat_16_poi_pulse_ring.jpg" width="480" alt="M_RVD_POIPulseRing 实机效果" />
 
 ```json
 {
@@ -500,29 +519,29 @@ MeshComp->BuildCircleEllipseFromWorldCenter(Center, CircleStyle, /*Fill=*/ 6, /*
 
 ---
 
-## 6. 内置 20 条材质预设 `PresetKey` 与关键字速查表
+## 6. 内置 20 条材质预设 `PresetKey`、实机图鉴与关键字速查表
 
 数据表资产路径：`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`（行结构 `FRVDMaterialPresetRow`）：
 
-| `PresetKey` | 中文显示名 | 分类 | 底层材质资产 | 常用搜索关键字 |
-| :--- | :--- | :--- | :--- | :--- |
-| `Ribbon_FlowChevron` | 科技蓝流光箭头带 | `Ribbon` | `M_RVD_RibbonFlow` | `条带, 流光, 箭头, 导航, OD, flow, chevron` |
-| `Ribbon_DashedGuide` | 虚线导引路径带 | `Ribbon` | `M_RVD_RibbonFlow` | `条带, 虚线, 引导, 规划, dashed, guide` |
-| `Ribbon_DottedPath` | 圆点轨迹点线带 | `Ribbon` | `M_RVD_RibbonFlow` | `条带, 圆点, 点线, 虚点, dotted, dots` |
-| `Ribbon_ThroughWallXRay` | 透视穿墙流光路径 | `Ribbon` | `M_RVD_RibbonFlow_ThroughWall` | `条带, 穿墙, 透视, throughwall, xray` |
-| `Ribbon_LaserPulse` | 激光双轨核心流光带 | `Ribbon` | `M_RVD_RibbonFlow_LaserPulse` | `条带, 激光, 双轨, 脉冲, laser, pulse` |
-| `Ribbon_WarningChevron` | 高警示双尖头警戒带 | `Ribbon` | `M_RVD_RibbonFlow_WarningChevron` | `条带, 警示, 警告, 危险, warning, hazard` |
-| `Pipe_EnergyPulse` | 立体能量脉冲3D管道 | `Pipe` | `M_RVD_PipeEnergy` | `管道, 3D, 能量, 脉冲, pipe, tube` |
-| `Pipe_DoubleHelix` | 双螺旋DNA能量管道 | `Pipe` | `M_RVD_PipeEnergy_Helix` | `管道, 螺旋, DNA, 双螺旋, helix, spiral` |
-| `Zone_TechGrid` | 洁净科技细网格区域 | `ZoneFill` | `M_RVD_PolygonZone` | `区域, 多边形, 网格, 底面, zone, grid` |
-| `Zone_RadarSweep` | 极坐标旋转雷达扫描区 | `ZoneFill` | `M_RVD_PolygonZone_RadarSweep` | `区域, 圆形, 椭圆, 雷达, 扫描, radar, sweep` |
-| `Zone_AlertRadar` | 红色警戒雷达覆盖区 | `ZoneFill` | `M_RVD_PolygonZone_RadarSweep` | `区域, 圆形, 雷达, 红圈, 危险, alert, danger` |
-| `Wall_HologramScan` | 全息渐变扫描幕墙 | `Wall` | `M_RVD_PolygonWall` | `围墙, 光幕, 全息, 扫描, hologram, scan` |
-| `Wall_HexShield` | 蜂窝六边形能量护盾墙 | `Wall` | `M_RVD_PolygonWall_HexShield` | `围墙, 蜂窝, 六边形, 护盾, hex, shield` |
-| `Wall_HazardStripe` | 45度斜向警示光幕墙 | `Wall` | `M_RVD_PolygonWall_HazardStripe` | `围墙, 斜纹, 警示, 施工, hazard, stripe` |
-| `Wall_RedAlertHazard` | 红色禁入斜纹警戒墙 | `Wall` | `M_RVD_PolygonWall_HazardStripe` | `围墙, 红线, 禁入, 危险, red, ban` |
-| `Wall_CrossGrid` | 双层视差科技网格墙 | `Wall` | `M_RVD_PolygonWall_CrossGrid` | `围墙, 网格, 双层, 视差, 十字, cross, grid` |
-| `Wall_FogDotMatrix` | 柔雾波点边界幕墙 | `Wall` | `M_RVD_PolygonWall_FogDotMatrix` | `围墙, 柔雾, 波点, 点阵, 洁净, fog, dots` |
-| `Wall_EnergyCurtain` | 垂直能量光柱幕帘墙 | `Wall` | `M_RVD_PolygonWall_EnergyCurtain` | `围墙, 光柱, 幕帘, 光雨, curtain, beam` |
-| `Wall_SmartCityBoundary` | 智慧城市光针频谱边界墙(复刻) | `Wall` | `M_RVD_PolygonWall_CityBoundary` | `围墙, 智慧城市, 城市, 边界, 光针, 光柱, 频谱, 像素, 方块, 跳动, 大屏, 霓虹, 蓝光, city, boundary, spire, spectrum, eq, pixel, neon, beam` |
-| `POI_RadarPulse` | POI地面脉冲雷达圆环 | `POI` | `M_RVD_POIPulseRing` | `POI, 点位, 锚点, 脉冲, 波纹, pulse, ring` |
+| 实机效果预览 | `PresetKey` | 中文显示名 | 分类 | 底层材质资产 | 常用搜索关键字 |
+| :---: | :--- | :--- | :--- | :--- | :--- |
+| <img src="Images/mat_01_ribbon_flow.jpg" width="180" alt="Ribbon_FlowChevron" /> | `Ribbon_FlowChevron` | 科技蓝流光箭头带 | `Ribbon` | `M_RVD_RibbonFlow` | `条带, 流光, 箭头, 导航, OD, flow, chevron` |
+| <img src="Images/mat_01_ribbon_flow.jpg" width="180" alt="Ribbon_DashedGuide" /> | `Ribbon_DashedGuide` | 虚线导引路径带 | `Ribbon` | `M_RVD_RibbonFlow` | `条带, 虚线, 引导, 规划, dashed, guide` |
+| <img src="Images/mat_01_ribbon_flow.jpg" width="180" alt="Ribbon_DottedPath" /> | `Ribbon_DottedPath` | 圆点轨迹点线带 | `Ribbon` | `M_RVD_RibbonFlow` | `条带, 圆点, 点线, 虚点, dotted, dots` |
+| <img src="Images/mat_02_ribbon_throughwall.jpg" width="180" alt="Ribbon_ThroughWallXRay" /> | `Ribbon_ThroughWallXRay` | 透视穿墙流光路径 | `Ribbon` | `M_RVD_RibbonFlow_ThroughWall` | `条带, 穿墙, 透视, throughwall, xray` |
+| <img src="Images/mat_03_ribbon_laser_pulse.jpg" width="180" alt="Ribbon_LaserPulse" /> | `Ribbon_LaserPulse` | 激光双轨核心流光带 | `Ribbon` | `M_RVD_RibbonFlow_LaserPulse` | `条带, 激光, 双轨, 脉冲, laser, pulse` |
+| <img src="Images/mat_04_ribbon_warning_chevron.jpg" width="180" alt="Ribbon_WarningChevron" /> | `Ribbon_WarningChevron` | 高警示双尖头警戒带 | `Ribbon` | `M_RVD_RibbonFlow_WarningChevron` | `条带, 警示, 警告, 危险, warning, hazard` |
+| <img src="Images/mat_05_pipe_energy.jpg" width="180" alt="Pipe_EnergyPulse" /> | `Pipe_EnergyPulse` | 立体能量脉冲3D管道 | `Pipe` | `M_RVD_PipeEnergy` | `管道, 3D, 能量, 脉冲, pipe, tube` |
+| <img src="Images/mat_06_pipe_helix.jpg" width="180" alt="Pipe_DoubleHelix" /> | `Pipe_DoubleHelix` | 双螺旋DNA能量管道 | `Pipe` | `M_RVD_PipeEnergy_Helix` | `管道, 螺旋, DNA, 双螺旋, helix, spiral` |
+| <img src="Images/mat_07_zone_tech_grid.jpg" width="180" alt="Zone_TechGrid" /> | `Zone_TechGrid` | 洁净科技细网格区域 | `ZoneFill` | `M_RVD_PolygonZone` | `区域, 多边形, 网格, 底面, zone, grid` |
+| <img src="Images/mat_08_zone_radar_sweep.jpg" width="180" alt="Zone_RadarSweep" /> | `Zone_RadarSweep` | 极坐标旋转雷达扫描区 | `ZoneFill` | `M_RVD_PolygonZone_RadarSweep` | `区域, 圆形, 椭圆, 雷达, 扫描, radar, sweep` |
+| <img src="Images/mat_08_zone_radar_sweep.jpg" width="180" alt="Zone_AlertRadar" /> | `Zone_AlertRadar` | 红色警戒雷达覆盖区 | `ZoneFill` | `M_RVD_PolygonZone_RadarSweep` | `区域, 圆形, 雷达, 红圈, 危险, alert, danger` |
+| <img src="Images/mat_09_wall_hologram_scan.jpg" width="180" alt="Wall_HologramScan" /> | `Wall_HologramScan` | 全息渐变扫描幕墙 | `Wall` | `M_RVD_PolygonWall` | `围墙, 光幕, 全息, 扫描, hologram, scan` |
+| <img src="Images/mat_10_wall_hex_shield.jpg" width="180" alt="Wall_HexShield" /> | `Wall_HexShield` | 蜂窝六边形能量护盾墙 | `Wall` | `M_RVD_PolygonWall_HexShield` | `围墙, 蜂窝, 六边形, 护盾, hex, shield` |
+| <img src="Images/mat_11_wall_hazard_stripe.jpg" width="180" alt="Wall_HazardStripe" /> | `Wall_HazardStripe` | 45度斜向警示光幕墙 | `Wall` | `M_RVD_PolygonWall_HazardStripe` | `围墙, 斜纹, 警示, 施工, hazard, stripe` |
+| <img src="Images/mat_11_wall_hazard_stripe.jpg" width="180" alt="Wall_RedAlertHazard" /> | `Wall_RedAlertHazard` | 红色禁入斜纹警戒墙 | `Wall` | `M_RVD_PolygonWall_HazardStripe` | `围墙, 红线, 禁入, 危险, red, ban` |
+| <img src="Images/mat_12_wall_cross_grid.jpg" width="180" alt="Wall_CrossGrid" /> | `Wall_CrossGrid` | 双层视差科技网格墙 | `Wall` | `M_RVD_PolygonWall_CrossGrid` | `围墙, 网格, 双层, 视差, 十字, cross, grid` |
+| <img src="Images/mat_13_wall_fog_dot_matrix.jpg" width="180" alt="Wall_FogDotMatrix" /> | `Wall_FogDotMatrix` | 柔雾波点边界幕墙 | `Wall` | `M_RVD_PolygonWall_FogDotMatrix` | `围墙, 柔雾, 波点, 点阵, 洁净, fog, dots` |
+| <img src="Images/mat_14_wall_energy_curtain.jpg" width="180" alt="Wall_EnergyCurtain" /> | `Wall_EnergyCurtain` | 垂直能量光柱幕帘墙 | `Wall` | `M_RVD_PolygonWall_EnergyCurtain` | `围墙, 光柱, 幕帘, 光雨, curtain, beam` |
+| <img src="Images/mat_15_wall_city_boundary.jpg" width="180" alt="Wall_SmartCityBoundary" /> | `Wall_SmartCityBoundary` | 智慧城市光针频谱边界墙(复刻) | `Wall` | `M_RVD_PolygonWall_CityBoundary` | `围墙, 智慧城市, 城市, 边界, 光针, 光柱, 频谱, 像素, 方块, 跳动, 大屏, 霓虹, 蓝光, city, boundary, spire, spectrum, eq, pixel, neon, beam` |
+| <img src="Images/mat_16_poi_pulse_ring.jpg" width="180" alt="POI_RadarPulse" /> | `POI_RadarPulse` | POI地面脉冲雷达圆环 | `POI` | `M_RVD_POIPulseRing` | `POI, 点位, 锚点, 脉冲, 波纹, pulse, ring` |
