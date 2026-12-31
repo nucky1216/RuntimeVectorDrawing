@@ -374,9 +374,713 @@ namespace RVDGeometryInternal
 			const FVector2d Delta = QueryXY - Closest2D;
 			const FVector2d Right2D(-Dir2D.Y, Dir2D.X);
 			Result.SignedLateralDistCm = FVector2d::DotProduct(Delta, Right2D);
+
+			// 修复外圆弧拐角投影：当点落在相邻两段共享拐点的外侧圆弧扇区时，
+			// 不能用与单段法向的点积（会导致外圆弧边缘 V 从 0/1 错误掉到 0.5），必须使用完整径向欧氏距离带外侧符号！
+			int32 SharedCornerIdx = INDEX_NONE;
+			if (BestT >= 1.0 - 1e-6 && (bClosed || NextIdx < NumPts - 1))
+			{
+				SharedCornerIdx = NextIdx;
+			}
+			else if (BestT <= 1e-6 && (bClosed || BestSegIdx > 0))
+			{
+				SharedCornerIdx = BestSegIdx;
+			}
+
+			if (SharedCornerIdx != INDEX_NONE && NumPts >= 3)
+			{
+				const int32 PrevCornerPtIdx = (SharedCornerIdx - 1 + NumPts) % NumPts;
+				const int32 NextCornerPtIdx = (SharedCornerIdx + 1) % NumPts;
+				const FVector2d CornerDirIn = (Points2D[SharedCornerIdx] - Points2D[PrevCornerPtIdx]).GetSafeNormal();
+				const FVector2d CornerDirOut = (Points2D[NextCornerPtIdx] - Points2D[SharedCornerIdx]).GetSafeNormal();
+				const double CrossTurn = CornerDirIn.X * CornerDirOut.Y - CornerDirIn.Y * CornerDirOut.X;
+				if (FMath::Abs(CrossTurn) > 1e-4)
+				{
+					const FVector2d CornerDelta = QueryXY - Points2D[SharedCornerIdx];
+					// 点位于拐点外圆弧扇区：沿 DirIn 向前超出拐点 且 沿 -DirOut 向后超出拐点
+					if (FVector2d::DotProduct(CornerDelta, CornerDirIn) >= -1e-4
+						&& FVector2d::DotProduct(CornerDelta, -CornerDirOut) >= -1e-4)
+					{
+						const double OuterSign = (CrossTurn > 0.0) ? -1.0 : 1.0;
+						Result.SignedLateralDistCm = OuterSign * CornerDelta.Length();
+					}
+				}
+			}
+
 			return Result;
 		}
 	};
+
+	static void AppendBottomFaceMirrorFromEmittedRange(
+		FRVDMeshData& InOutMeshData,
+		const int32 TopBaseVertIdx,
+		const int32 NumTopVerts,
+		const int32 TopBaseTriIdx,
+		const int32 NumTopTriIndices)
+	{
+		if (NumTopVerts <= 0 || NumTopTriIndices < 3)
+		{
+			return;
+		}
+		const int32 BottomBaseVertIdx = InOutMeshData.Vertices.Num();
+		InOutMeshData.Vertices.Reserve(BottomBaseVertIdx + NumTopVerts);
+		InOutMeshData.Normals.Reserve(BottomBaseVertIdx + NumTopVerts);
+		InOutMeshData.UVs.Reserve(BottomBaseVertIdx + NumTopVerts);
+		InOutMeshData.VertexColors.Reserve(BottomBaseVertIdx + NumTopVerts);
+		InOutMeshData.Tangents.Reserve(BottomBaseVertIdx + NumTopVerts);
+
+		for (int32 v = 0; v < NumTopVerts; ++v)
+		{
+			const FVector CopyVert = InOutMeshData.Vertices[TopBaseVertIdx + v];
+			const FVector2D CopyUV = InOutMeshData.UVs[TopBaseVertIdx + v];
+			const FLinearColor CopyColor = InOutMeshData.VertexColors[TopBaseVertIdx + v];
+			const FProcMeshTangent CopyTangent = InOutMeshData.Tangents[TopBaseVertIdx + v];
+
+			InOutMeshData.Vertices.Add(CopyVert);
+			InOutMeshData.Normals.Add(-FVector::UpVector);
+			InOutMeshData.UVs.Add(CopyUV);
+			InOutMeshData.VertexColors.Add(CopyColor);
+			InOutMeshData.Tangents.Add(CopyTangent);
+		}
+
+		const int32 VertOffset = BottomBaseVertIdx - TopBaseVertIdx;
+		InOutMeshData.Triangles.Reserve(InOutMeshData.Triangles.Num() + NumTopTriIndices);
+		for (int32 i = 0; i + 2 < NumTopTriIndices; i += 3)
+		{
+			const int32 I0 = InOutMeshData.Triangles[TopBaseTriIdx + i + 0] + VertOffset;
+			const int32 I1 = InOutMeshData.Triangles[TopBaseTriIdx + i + 1] + VertOffset;
+			const int32 I2 = InOutMeshData.Triangles[TopBaseTriIdx + i + 2] + VertOffset;
+			// 翻转绕序使底面法线朝 -Z
+			InOutMeshData.Triangles.Add(I0);
+			InOutMeshData.Triangles.Add(I2);
+			InOutMeshData.Triangles.Add(I1);
+		}
+	}
+
+	/**
+	 * 拐角极坐标流场扇区：
+	 * 以内侧拐角点 InnerApex 为展开中心，将入口垂直横断面 (ArcInCm) 与出口垂直横断面 (ArcOutCm) 之间的整个弯道区域
+	 * 映射为严格无畸变的极坐标流场：
+	 * - U 随绕 InnerApex 的转角 alpha ∈ [0,1] 从 ArcInCm 匀速推进到 ArcOutCm，与两侧直道 C0 无缝衔接；
+	 * - V 沿每条射线从内角点 (V_inner) 线性映射到外轮廓解析交点 (V_outer)，确保外圆弧严格锁定 V=0/1、中轴线精准对齐 V=0.5！
+	 */
+	struct FRibbonCornerSector
+	{
+		int32 CornerVertexIdx = INDEX_NONE;
+		FVector2d CornerPt = FVector2d::ZeroVector;
+		FVector2d InnerApex = FVector2d::ZeroVector;
+		FVector2d DirIn = FVector2d::UnitX();
+		FVector2d DirOut = FVector2d::UnitY();
+		FVector2d OuterNormIn = FVector2d::ZeroVector;
+		FVector2d OuterNormOut = FVector2d::ZeroVector;
+		FVector2d OuterBisector = FVector2d::ZeroVector;
+		FVector2d OuterInPt = FVector2d::ZeroVector;
+		FVector2d OuterOutPt = FVector2d::ZeroVector;
+		double TurnSign = 1.0;
+		double InnerSign = 1.0;
+		double OuterSign = -1.0;
+		double TurnAngleRad = 0.0;
+		double TrimDistCm = 0.0;
+		double ArcInCm = 0.0;
+		double ArcOutCm = 0.0;
+		double HalfWidthCm = 1.0;
+		ERVDRibbonJoinType JoinType = ERVDRibbonJoinType::Round;
+		double MiterLimit = 2.5;
+		bool bValid = false;
+
+		double ComputeOuterBoundaryDistance(const FVector2d& RayDirUnit) const
+		{
+			double BestT = TNumericLimits<double>::Max();
+
+			const double DenIn = FVector2d::DotProduct(RayDirUnit, OuterNormIn);
+			if (DenIn > 1e-5)
+			{
+				const double TIn = (2.0 * HalfWidthCm) / DenIn;
+				if (TIn > 0.0)
+				{
+					BestT = FMath::Min(BestT, TIn);
+				}
+			}
+
+			const double DenOut = FVector2d::DotProduct(RayDirUnit, OuterNormOut);
+			if (DenOut > 1e-5)
+			{
+				const double TOut = (2.0 * HalfWidthCm) / DenOut;
+				if (TOut > 0.0)
+				{
+					BestT = FMath::Min(BestT, TOut);
+				}
+			}
+
+			if (JoinType == ERVDRibbonJoinType::Round)
+			{
+				// 解析求射线 InnerApex + t * RayDirUnit 与外圆弧圆 |P - CornerPt| = HalfWidthCm 的出射交点
+				const FVector2d M = InnerApex - CornerPt;
+				const double B = FVector2d::DotProduct(M, RayDirUnit);
+				const double C = M.SquaredLength() - HalfWidthCm * HalfWidthCm;
+				const double Disc = B * B - C;
+				if (Disc >= 0.0)
+				{
+					const double TArc = -B + FMath::Sqrt(Disc);
+					if (TArc > 0.0)
+					{
+						const FVector2d HitFromCorner = (InnerApex + RayDirUnit * TArc) - CornerPt;
+						if (FVector2d::DotProduct(HitFromCorner, DirIn) >= -1e-3
+							&& FVector2d::DotProduct(HitFromCorner, -DirOut) >= -1e-3)
+						{
+							BestT = FMath::Min(BestT, TArc);
+						}
+					}
+				}
+			}
+			else if (JoinType == ERVDRibbonJoinType::Square)
+			{
+				const double DenBis = FVector2d::DotProduct(RayDirUnit, OuterBisector);
+				if (DenBis > 1e-5)
+				{
+					const FVector2d PlanePt = CornerPt + OuterBisector * HalfWidthCm;
+					const double TBevel = FVector2d::DotProduct(PlanePt - InnerApex, OuterBisector) / DenBis;
+					if (TBevel > 0.0)
+					{
+						BestT = FMath::Min(BestT, TBevel);
+					}
+				}
+			}
+			else if (JoinType == ERVDRibbonJoinType::Miter)
+			{
+				const double DenBis = FVector2d::DotProduct(RayDirUnit, OuterBisector);
+				if (DenBis > 1e-5)
+				{
+					const FVector2d PlanePt = CornerPt + OuterBisector * (HalfWidthCm * FMath::Max(2.0, MiterLimit));
+					const double TClamp = FVector2d::DotProduct(PlanePt - InnerApex, OuterBisector) / DenBis;
+					if (TClamp > 0.0)
+					{
+						BestT = FMath::Min(BestT, TClamp);
+					}
+				}
+			}
+
+			return (BestT < TNumericLimits<double>::Max() * 0.5) ? BestT : (2.0 * HalfWidthCm);
+		}
+
+		bool EvaluatePoint(
+			const FVector2d& QueryXY,
+			double& OutAlpha,
+			double& OutRadiusRatio,
+			const double DistTolCm = 2.5,
+			const double AngleTolRad = 0.025) const
+		{
+			if (!bValid)
+			{
+				return false;
+			}
+
+			const FVector2d W = QueryXY - InnerApex;
+			const double Dist = W.Length();
+			if (Dist <= 1e-3)
+			{
+				OutAlpha = 0.5;
+				OutRadiusRatio = 0.0;
+				return true;
+			}
+
+			const FVector2d WHat = W / Dist;
+			const double CrossVal = (OuterNormIn.X * WHat.Y - OuterNormIn.Y * WHat.X) * TurnSign;
+			const double DotVal = FVector2d::DotProduct(OuterNormIn, WHat);
+			const double SignedAngle = FMath::Atan2(CrossVal, DotVal);
+			if (SignedAngle < -AngleTolRad || SignedAngle > TurnAngleRad + AngleTolRad)
+			{
+				return false;
+			}
+
+			const double OuterDist = ComputeOuterBoundaryDistance(WHat);
+			if (Dist > OuterDist + DistTolCm)
+			{
+				return false;
+			}
+
+			OutAlpha = FMath::Clamp(SignedAngle / FMath::Max(1e-5, TurnAngleRad), 0.0, 1.0);
+			OutRadiusRatio = FMath::Clamp(Dist / FMath::Max(1.0, OuterDist), 0.0, 1.0);
+			return true;
+		}
+	};
+
+	static void BuildValidCornerSectors(
+		const FCenterlineProjectionCache& Cache,
+		const double HalfWidthCm,
+		const ERVDRibbonJoinType JoinType,
+		const double MiterLimit,
+		const double EndArrowTrimLenCm,
+		TArray<FRibbonCornerSector>& OutSectors,
+		TArray<double>& OutSegTrimStartCm,
+		TArray<double>& OutSegTrimEndCm)
+	{
+		OutSectors.Reset();
+		const int32 NumPts = Cache.Points2D.Num();
+		const int32 NumSegs = Cache.bClosed ? NumPts : (NumPts - 1);
+		OutSegTrimStartCm.Init(0.0, FMath::Max(0, NumSegs));
+		OutSegTrimEndCm.Init(0.0, FMath::Max(0, NumSegs));
+
+		if (NumPts < 3 || HalfWidthCm <= 1.0)
+		{
+			return;
+		}
+
+		TArray<double> SegLengths;
+		SegLengths.SetNum(NumSegs);
+		for (int32 i = 0; i < NumSegs; ++i)
+		{
+			SegLengths[i] = FVector2d::Distance(Cache.Points2D[i], Cache.Points2D[(i + 1) % NumPts]);
+		}
+
+		// 闭合环跳过索引 0 以避免起点/终点周期接缝跨越，开放折线仅处理内部拐点 [1 .. NumPts-2]
+		const int32 FirstCorner = 1;
+		const int32 LastCorner = NumPts - 2;
+		TArray<FRibbonCornerSector> Candidates;
+		Candidates.Reserve(FMath::Max(0, LastCorner - FirstCorner + 1));
+
+		for (int32 k = FirstCorner; k <= LastCorner; ++k)
+		{
+			const int32 PrevSegIdx = k - 1;
+			const int32 NextSegIdx = k;
+			const double PrevLen = SegLengths[PrevSegIdx];
+			const double NextLen = SegLengths[NextSegIdx];
+			if (PrevLen <= 4.0 || NextLen <= 4.0)
+			{
+				continue;
+			}
+
+			const FVector2d DirIn = (Cache.Points2D[k] - Cache.Points2D[k - 1]) / PrevLen;
+			const FVector2d DirOut = (Cache.Points2D[k + 1] - Cache.Points2D[k]) / NextLen;
+			const double CrossVal = DirIn.X * DirOut.Y - DirIn.Y * DirOut.X;
+			const double DotVal = FMath::Clamp(FVector2d::DotProduct(DirIn, DirOut), -1.0, 1.0);
+			const double TurnAngle = FMath::Atan2(FMath::Abs(CrossVal), DotVal);
+
+			// 仅对转角在 [3°, 160°] 的清晰拐角构建极坐标扇区（近似直线无需扇区，极端发卡弯由径向投影兜底）
+			constexpr double MinTurnRad = 0.052; // ~3 deg
+			constexpr double MaxTurnRad = 2.792; // ~160 deg
+			if (TurnAngle < MinTurnRad || TurnAngle > MaxTurnRad)
+			{
+				continue;
+			}
+
+			const double TrimDist = HalfWidthCm * FMath::Tan(TurnAngle * 0.5);
+			const double NextUsableLen = (NextSegIdx == NumSegs - 1 && EndArrowTrimLenCm > 0.0)
+				? FMath::Max(0.0, NextLen - EndArrowTrimLenCm * 1.02)
+				: NextLen;
+			if (TrimDist >= PrevLen * 0.94 || TrimDist >= NextUsableLen * 0.94)
+			{
+				continue;
+			}
+
+			const double TurnSign = (CrossVal >= 0.0) ? 1.0 : -1.0;
+			const double InnerSign = TurnSign;
+			const double OuterSign = -TurnSign;
+			const FVector2d RightIn(-DirIn.Y, DirIn.X);
+			const FVector2d RightOut(-DirOut.Y, DirOut.X);
+
+			FRibbonCornerSector Sector;
+			Sector.CornerVertexIdx = k;
+			Sector.CornerPt = Cache.Points2D[k];
+			Sector.DirIn = DirIn;
+			Sector.DirOut = DirOut;
+			Sector.TurnSign = TurnSign;
+			Sector.InnerSign = InnerSign;
+			Sector.OuterSign = OuterSign;
+			Sector.TurnAngleRad = TurnAngle;
+			Sector.TrimDistCm = TrimDist;
+			Sector.HalfWidthCm = HalfWidthCm;
+			Sector.JoinType = JoinType;
+			Sector.MiterLimit = MiterLimit;
+			Sector.OuterNormIn = RightIn * OuterSign;
+			Sector.OuterNormOut = RightOut * OuterSign;
+			Sector.OuterBisector = (Sector.OuterNormIn + Sector.OuterNormOut).GetSafeNormal();
+			Sector.InnerApex = Sector.CornerPt - DirIn * TrimDist + (RightIn * InnerSign) * HalfWidthCm;
+			Sector.OuterInPt = Sector.CornerPt - DirIn * TrimDist + Sector.OuterNormIn * HalfWidthCm;
+			Sector.OuterOutPt = Sector.CornerPt + DirOut * TrimDist + Sector.OuterNormOut * HalfWidthCm;
+			Sector.ArcInCm = Cache.AccumArcLengths2D[k] - TrimDist;
+			Sector.ArcOutCm = Cache.AccumArcLengths2D[k] + TrimDist;
+			Sector.bValid = true;
+			Candidates.Add(Sector);
+		}
+
+		// 检查相邻拐角在同一线段上的切面退回距离之和不得冲突重叠
+		for (int32 i = 0; i + 1 < Candidates.Num(); ++i)
+		{
+			FRibbonCornerSector& A = Candidates[i];
+			FRibbonCornerSector& B = Candidates[i + 1];
+			if (A.bValid && B.bValid && (B.CornerVertexIdx == A.CornerVertexIdx + 1))
+			{
+				const double SharedSegLen = SegLengths[A.CornerVertexIdx];
+				if (A.TrimDistCm + B.TrimDistCm > SharedSegLen * 0.94)
+				{
+					// 两个相邻急弯距离过近导致切面互撞时，均退回安全径向投影以绝不产生重叠扇区
+					A.bValid = false;
+					B.bValid = false;
+				}
+			}
+		}
+
+		for (const FRibbonCornerSector& Sector : Candidates)
+		{
+			if (!Sector.bValid)
+			{
+				continue;
+			}
+			OutSectors.Add(Sector);
+			OutSegTrimEndCm[Sector.CornerVertexIdx - 1] = Sector.TrimDistCm;
+			OutSegTrimStartCm[Sector.CornerVertexIdx] = Sector.TrimDistCm;
+		}
+	}
+
+	static double PointToSegmentDistSq2D(const FVector2d& P, const FVector2d& A, const FVector2d& B, double* OutT = nullptr)
+	{
+		const FVector2d AB = B - A;
+		const double LenSq = AB.SquaredLength();
+		double T = 0.0;
+		if (LenSq > 1e-8)
+		{
+			T = FMath::Clamp(FVector2d::DotProduct(P - A, AB) / LenSq, 0.0, 1.0);
+		}
+		if (OutT)
+		{
+			*OutT = T;
+		}
+		return FVector2d::DistSquared(P, A + AB * T);
+	}
+
+	static bool DoSegmentsIntersect2D(
+		const FVector2d& A,
+		const FVector2d& B,
+		const FVector2d& C,
+		const FVector2d& D,
+		const double EndpointTolSq = 1.0)
+	{
+		// 共享端点不算非法相交
+		if (FVector2d::DistSquared(A, C) <= EndpointTolSq || FVector2d::DistSquared(A, D) <= EndpointTolSq
+			|| FVector2d::DistSquared(B, C) <= EndpointTolSq || FVector2d::DistSquared(B, D) <= EndpointTolSq)
+		{
+			return false;
+		}
+
+		const double C1 = Cross2D(A, B, C);
+		const double C2 = Cross2D(A, B, D);
+		const double C3 = Cross2D(C, D, A);
+		const double C4 = Cross2D(C, D, B);
+
+		if (((C1 > 1e-4 && C2 < -1e-4) || (C1 < -1e-4 && C2 > 1e-4))
+			&& ((C3 > 1e-4 && C4 < -1e-4) || (C3 < -1e-4 && C4 > 1e-4)))
+		{
+			return true;
+		}
+
+		// 共线或近切重叠兜底
+		if (PointToSegmentDistSq2D(C, A, B) <= EndpointTolSq || PointToSegmentDistSq2D(D, A, B) <= EndpointTolSq
+			|| PointToSegmentDistSq2D(A, C, D) <= EndpointTolSq || PointToSegmentDistSq2D(B, C, D) <= EndpointTolSq)
+		{
+			return true;
+		}
+		return false;
+	}
+
+	/** 在多边形外环的边上共线插入精确点（不改变 0.0001cm 外轮廓形状，使切面约束边精准落于边界顶点上） */
+	static void InsertCollinearPointsIntoRing(FPolygon2d& InOutRing, TConstArrayView<FVector2d> CandidatePts, const double MaxSnapDistCm = 1.2)
+	{
+		if (CandidatePts.IsEmpty() || InOutRing.VertexCount() < 3)
+		{
+			return;
+		}
+
+		TArray<FVector2d> Verts = InOutRing.GetVertices();
+		const double MaxSnapDistSq = MaxSnapDistCm * MaxSnapDistCm;
+		constexpr double MinEndpointClearanceSq = 4.0; // 距现有端点 < 2cm 直接复用现有顶点，不产生碎边
+
+		for (const FVector2d& Cand : CandidatePts)
+		{
+			int32 BestEdgeIdx = INDEX_NONE;
+			double BestDistSq = MaxSnapDistSq;
+			FVector2d BestProj = Cand;
+
+			const int32 N = Verts.Num();
+			bool bAlreadyNearVertex = false;
+			for (int32 i = 0; i < N; ++i)
+			{
+				if (FVector2d::DistSquared(Verts[i], Cand) <= MinEndpointClearanceSq)
+				{
+					bAlreadyNearVertex = true;
+					break;
+				}
+			}
+			if (bAlreadyNearVertex)
+			{
+				continue;
+			}
+
+			for (int32 i = 0; i < N; ++i)
+			{
+				const FVector2d& A = Verts[i];
+				const FVector2d& B = Verts[(i + 1) % N];
+				double T = 0.0;
+				const double DistSq = PointToSegmentDistSq2D(Cand, A, B, &T);
+				if (DistSq < BestDistSq && T > 1e-3 && T < 1.0 - 1e-3)
+				{
+					const FVector2d Proj = A + (B - A) * T;
+					if (FVector2d::DistSquared(Proj, A) > MinEndpointClearanceSq
+						&& FVector2d::DistSquared(Proj, B) > MinEndpointClearanceSq)
+					{
+						BestDistSq = DistSq;
+						BestEdgeIdx = i;
+						BestProj = Proj;
+					}
+				}
+			}
+
+			if (BestEdgeIdx != INDEX_NONE)
+			{
+				Verts.Insert(BestProj, BestEdgeIdx + 1);
+			}
+		}
+
+		InOutRing.SetVertices(MoveTemp(Verts));
+	}
+
+	/**
+	 * 安全增强 CDT 剖分：
+	 * - 先注入合法拐角切面约束边（入口/出口垂直横断面），再注入拐角扇区径向同心环点与直道中心线脊柱 Steiner 点；
+	 * - 所有注入均做严格多边形内部性与非相交检验，剖分完成后校验面积守恒，若极端退化自动无缝回退标准 CDT。
+	 */
+	struct FVertexUVDedupeKey
+	{
+		int32 OrigVertIdx = 0;
+		int32 QuantU = 0;
+		int32 QuantV = 0;
+
+		bool operator==(const FVertexUVDedupeKey& Other) const
+		{
+			return OrigVertIdx == Other.OrigVertIdx && QuantU == Other.QuantU && QuantV == Other.QuantV;
+		}
+	};
+
+	static uint32 GetTypeHash(const FVertexUVDedupeKey& Key)
+	{
+		return HashCombine(HashCombine(::GetTypeHash(Key.OrigVertIdx), ::GetTypeHash(Key.QuantU)), ::GetTypeHash(Key.QuantV));
+	}
+
+	static bool TriangulateRibbonPolygonEnhanced(
+		const FGeneralPolygon2d& GeneralPoly,
+		const FCenterlineProjectionCache& Cache,
+		TConstArrayView<FRibbonCornerSector> CornerSectors,
+		TConstArrayView<double> SegTrimStartCm,
+		TConstArrayView<double> SegTrimEndCm,
+		const double HalfWidthCm,
+		const double MaxSubdivStepCm,
+		TArray<FVector2d>& OutVertices,
+		TArray<FIndex3i>& OutTriangles)
+	{
+		OutVertices.Reset();
+		OutTriangles.Reset();
+
+		const double ExpectedArea = ComputeGeneralPolygonNetArea(GeneralPoly);
+		if (ExpectedArea <= 1.0)
+		{
+			return false;
+		}
+
+		TConstrainedDelaunay2<double> CDT;
+		CDT.Add(GeneralPoly);
+		const int32 NumBoundaryVerts = CDT.Vertices.Num();
+
+		// 收集全部外框与孔洞边界边用于安全非交检验
+		TArray<FIndex2i> AllExistingEdges;
+		AllExistingEdges.Reserve(CDT.Edges.Num() + CDT.HoleEdges.Num() + CornerSectors.Num() * 8);
+		AllExistingEdges.Append(CDT.Edges);
+		AllExistingEdges.Append(CDT.HoleEdges);
+
+		const double MinSteinerClearance = FMath::Clamp(HalfWidthCm * 0.10, 4.0, 14.0);
+		const double MinSteinerClearanceSq = MinSteinerClearance * MinSteinerClearance;
+
+		auto IsPointSafeInterior = [&GeneralPoly, &CDT, &AllExistingEdges, MinSteinerClearanceSq](const FVector2d& Pt) -> bool
+		{
+			if (!GeneralPoly.Contains(Pt))
+			{
+				return false;
+			}
+			for (const FVector2d& ExistingV : CDT.Vertices)
+			{
+				if (FVector2d::DistSquared(ExistingV, Pt) < MinSteinerClearanceSq)
+				{
+					return false;
+				}
+			}
+			for (const FIndex2i& E : AllExistingEdges)
+			{
+				if (PointToSegmentDistSq2D(Pt, CDT.Vertices[E.A], CDT.Vertices[E.B]) < MinSteinerClearanceSq)
+				{
+					return false;
+				}
+			}
+			return true;
+		};
+
+		auto FindNearestBoundaryVertex = [&CDT, NumBoundaryVerts](const FVector2d& TargetPt, const double MaxSnapCm) -> int32
+		{
+			int32 BestIdx = INDEX_NONE;
+			double BestDistSq = MaxSnapCm * MaxSnapCm;
+			for (int32 i = 0; i < NumBoundaryVerts; ++i)
+			{
+				const double DistSq = FVector2d::DistSquared(CDT.Vertices[i], TargetPt);
+				if (DistSq < BestDistSq)
+				{
+					BestDistSq = DistSq;
+					BestIdx = i;
+				}
+			}
+			return BestIdx;
+		};
+
+		auto TryAddSafeCutEdge = [&GeneralPoly, &CDT, &AllExistingEdges](const int32 IdxA, const int32 IdxB)
+		{
+			if (IdxA == INDEX_NONE || IdxB == INDEX_NONE || IdxA == IdxB)
+			{
+				return;
+			}
+			const FVector2d A = CDT.Vertices[IdxA];
+			const FVector2d B = CDT.Vertices[IdxB];
+			if (FVector2d::DistSquared(A, B) < 16.0)
+			{
+				return;
+			}
+			// 检验切面 1/4、1/2、3/4 采样点全部严格落在多边形内部
+			if (!GeneralPoly.Contains(FMath::Lerp(A, B, 0.25))
+				|| !GeneralPoly.Contains(FMath::Lerp(A, B, 0.50))
+				|| !GeneralPoly.Contains(FMath::Lerp(A, B, 0.75)))
+			{
+				return;
+			}
+			for (const FIndex2i& E : AllExistingEdges)
+			{
+				if ((E.A == IdxA && E.B == IdxB) || (E.A == IdxB && E.B == IdxA))
+				{
+					return;
+				}
+				if (DoSegmentsIntersect2D(A, B, CDT.Vertices[E.A], CDT.Vertices[E.B], 2.0))
+				{
+					return;
+				}
+			}
+
+			// 将切面等分为 2 段（经过中轴线中点 M），确保中轴线 V=0.5 在入口/出口切面上有精确顶点
+			const int32 MidIdx = CDT.Vertices.Num();
+			CDT.Vertices.Add(FMath::Lerp(A, B, 0.5));
+			const FIndex2i E0(IdxA, MidIdx);
+			const FIndex2i E1(MidIdx, IdxB);
+			CDT.Edges.Add(E0);
+			CDT.Edges.Add(E1);
+			AllExistingEdges.Add(E0);
+			AllExistingEdges.Add(E1);
+		};
+
+		// 1) 为每个合法拐角添加入口与出口切面约束边，并注入扇区径向同心环内部点
+		for (const FRibbonCornerSector& Sector : CornerSectors)
+		{
+			if (!Sector.bValid)
+			{
+				continue;
+			}
+
+			const int32 IdxInner = FindNearestBoundaryVertex(Sector.InnerApex, 4.0);
+			const int32 IdxOuterIn = FindNearestBoundaryVertex(Sector.OuterInPt, 4.0);
+			const int32 IdxOuterOut = FindNearestBoundaryVertex(Sector.OuterOutPt, 4.0);
+
+			TryAddSafeCutEdge(IdxInner, IdxOuterIn);
+			TryAddSafeCutEdge(IdxInner, IdxOuterOut);
+
+			const int32 AngleSteps = FMath::Clamp(FMath::CeilToInt(Sector.TurnAngleRad / 0.26), 3, 10); // ~15 deg / step
+			for (int32 a = 1; a < AngleSteps; ++a)
+			{
+				const double Alpha = static_cast<double>(a) / static_cast<double>(AngleSteps);
+				const double Angle = Alpha * Sector.TurnAngleRad * Sector.TurnSign;
+				const double CosA = FMath::Cos(Angle);
+				const double SinA = FMath::Sin(Angle);
+				const FVector2d RayDir(
+					Sector.OuterNormIn.X * CosA - Sector.OuterNormIn.Y * SinA,
+					Sector.OuterNormIn.X * SinA + Sector.OuterNormIn.Y * CosA);
+				const double OuterDist = Sector.ComputeOuterBoundaryDistance(RayDir);
+
+				// 在径向 0.28 / 0.50 (中轴箭头尖顶) / 0.75 三层注入内部点，使弯道内部呈现高质量扇形梯形网
+				const double RadialFracs[3] = { 0.28, 0.50, 0.75 };
+				for (const double Frac : RadialFracs)
+				{
+					const FVector2d Pt = Sector.InnerApex + RayDir * (OuterDist * Frac);
+					if (IsPointSafeInterior(Pt))
+					{
+						CDT.Vertices.Add(Pt);
+					}
+				}
+			}
+		}
+
+		// 2) 沿每段直道有效区间注入中心线脊柱点（确保箭头尖顶 V=0.5 严格钉在中心线上不偏移）
+		const int32 NumPts = Cache.Points2D.Num();
+		const int32 NumSegs = Cache.bClosed ? NumPts : (NumPts - 1);
+		const double SafeStep = FMath::Max(25.0, MaxSubdivStepCm);
+		for (int32 s = 0; s < NumSegs; ++s)
+		{
+			const FVector2d& A = Cache.Points2D[s];
+			const FVector2d& B = Cache.Points2D[(s + 1) % NumPts];
+			const double SegLen = FVector2d::Distance(A, B);
+			const double TrimS = SegTrimStartCm.IsValidIndex(s) ? SegTrimStartCm[s] : 0.0;
+			const double TrimE = SegTrimEndCm.IsValidIndex(s) ? SegTrimEndCm[s] : 0.0;
+			const double UsableStart = TrimS + SafeStep * 0.35;
+			const double UsableEnd = SegLen - TrimE - SafeStep * 0.35;
+			if (UsableEnd <= UsableStart)
+			{
+				continue;
+			}
+
+			const FVector2d Dir = (B - A) / FMath::Max(1e-4, SegLen);
+			const int32 Steps = FMath::Clamp(FMath::CeilToInt((UsableEnd - UsableStart) / SafeStep), 1, 96);
+			for (int32 i = 0; i <= Steps; ++i)
+			{
+				const double Dist = FMath::Lerp(UsableStart, UsableEnd, static_cast<double>(i) / static_cast<double>(Steps));
+				const FVector2d SpinePt = A + Dir * Dist;
+				if (IsPointSafeInterior(SpinePt))
+				{
+					CDT.Vertices.Add(SpinePt);
+				}
+			}
+		}
+
+		// 3) 执行带多边形内部性过滤的约束 Delaunay 三角化并校验面积守恒
+		const bool bTriOk = CDT.Triangulate([&GeneralPoly](const TArray<FVector2d>& Verts, const FIndex3i& Tri) -> bool
+		{
+			const FVector2d Centroid = (Verts[Tri.A] + Verts[Tri.B] + Verts[Tri.C]) / 3.0;
+			return GeneralPoly.Contains(Centroid);
+		});
+
+		if (bTriOk && !CDT.Triangles.IsEmpty())
+		{
+			double TriAreaSum = 0.0;
+			for (const FIndex3i& Tri : CDT.Triangles)
+			{
+				if (CDT.Vertices.IsValidIndex(Tri.A) && CDT.Vertices.IsValidIndex(Tri.B) && CDT.Vertices.IsValidIndex(Tri.C))
+				{
+					TriAreaSum += FMath::Abs(Cross2D(CDT.Vertices[Tri.A], CDT.Vertices[Tri.B], CDT.Vertices[Tri.C])) * 0.5;
+				}
+			}
+			const double AreaErr = FMath::Abs(TriAreaSum - ExpectedArea) / ExpectedArea;
+			if (AreaErr < 0.005)
+			{
+				OutVertices = MoveTemp(CDT.Vertices);
+				OutTriangles = MoveTemp(CDT.Triangles);
+				return true;
+			}
+		}
+
+		// 极端复杂退化几何兜底：回退标准 UE ConstrainedDelaunayTriangulateWithVertices，100% 保证零丢面
+		OutTriangles = ConstrainedDelaunayTriangulateWithVertices<double>(GeneralPoly, OutVertices);
+		return (OutVertices.Num() >= 3 && !OutTriangles.IsEmpty());
+	}
 
 	static void AppendBottomFaceMirror(
 		FRVDMeshData& InOutMeshData,
@@ -799,11 +1503,14 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 	}
 
 	// Clipper2 扫描线偏移：自动计算宽度折叠相交点并清除所有自交折叠环
+	// 注意 UE 5.3 ClipperOffset::DoGroupOffset 源码 (clipper.offset.cpp:415)：
+	// 当 EndType != EndType::Polygon 时内部会自动执行 delta = abs(delta) / 2 作为单侧偏移半宽，
+	// 因此此处必须传入完整总宽 HalfWidth * 2.0，才能产出精确宽度等于 Style.WidthCm 的条带轮廓！
 	TArray<TArrayView<FVector2d>> InputPathViews;
 	InputPathViews.Add(MakeArrayView(OffsetInputPath2D));
 
 	FOffsetPolygon2d Offsetter(InputPathViews);
-	Offsetter.Offset = HalfWidth;
+	Offsetter.Offset = HalfWidth * 2.0;
 	Offsetter.JoinType = ConvertJoinType(Style.JoinType);
 	Offsetter.EndType = ConvertEndType(Style.EndType);
 	Offsetter.MiterLimit = FMath::Max(2.0, static_cast<double>(Style.MiterLimit));
@@ -834,18 +1541,119 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 		}
 	}
 
+	const bool bUseFlowAlignedUV = (Style.UVMode != ERVDUVMode::PlanarXY);
+	const double EndArrowTrimLenCm = bBuildEndArrow
+		? FMath::Max(HalfWidth * 1.2, static_cast<double>(Style.WidthCm) * static_cast<double>(Style.ArrowLengthRatio)) * 0.72
+		: 0.0;
+
+	TArray<FRibbonCornerSector> CornerSectors;
+	TArray<double> SegTrimStartCm;
+	TArray<double> SegTrimEndCm;
+	if (bUseFlowAlignedUV)
+	{
+		BuildValidCornerSectors(
+			ProjectionCache,
+			HalfWidth,
+			Style.JoinType,
+			static_cast<double>(Style.MiterLimit),
+			EndArrowTrimLenCm,
+			CornerSectors,
+			SegTrimStartCm,
+			SegTrimEndCm);
+	}
+
+	// 1) 在多边形外环共线插入合法拐角切面端点（InnerApex / OuterInPt / OuterOutPt），零轮廓变形
+	if (!CornerSectors.IsEmpty())
+	{
+		TArray<FVector2d> CornerCutPts;
+		CornerCutPts.Reserve(CornerSectors.Num() * 3);
+		for (const FRibbonCornerSector& Sector : CornerSectors)
+		{
+			CornerCutPts.Add(Sector.InnerApex);
+			CornerCutPts.Add(Sector.OuterInPt);
+			CornerCutPts.Add(Sector.OuterOutPt);
+		}
+		for (FGeneralPolygon2d& Poly : CleanPolygons)
+		{
+			FPolygon2d OuterRing = Poly.GetOuter();
+			InsertCollinearPointsIntoRing(OuterRing, CornerCutPts, 1.5);
+			Poly.SetOuter(OuterRing);
+		}
+	}
+
+	// 2) 统一对边界长边做细分（平地与 3D 坡道同样生效，杜绝跨越整条直道与拐角的巨型斜三角形拉扯 UV）
 	const bool bNeed3DSubdiv = (ProjectionCache.ZSpan > 5.0) && (Style.Max3DSubdivisionEdgeLengthCm > 10.0f);
+	double EffectiveSubdivLenCm = bUseFlowAlignedUV
+		? FMath::Clamp(HalfWidth * 0.75, 32.0, 115.0)
+		: 0.0;
 	if (bNeed3DSubdiv)
+	{
+		const double Subdiv3D = static_cast<double>(Style.Max3DSubdivisionEdgeLengthCm);
+		EffectiveSubdivLenCm = (EffectiveSubdivLenCm > 1.0) ? FMath::Min(EffectiveSubdivLenCm, Subdiv3D) : Subdiv3D;
+	}
+	if (EffectiveSubdivLenCm > 1.0)
 	{
 		for (FGeneralPolygon2d& Poly : CleanPolygons)
 		{
-			SubdivideGeneralPolygonIfNeeded(Poly, static_cast<double>(Style.Max3DSubdivisionEdgeLengthCm));
+			SubdivideGeneralPolygonIfNeeded(Poly, EffectiveSubdivLenCm);
 		}
 	}
 
 	OutMeshData.OutputPolygonCount = CleanPolygons.Num();
 	const double SafeUVTileLen = FMath::Max(10.0, static_cast<double>(Style.UVTileLengthCm));
 	const double FullWidthCm = HalfWidth * 2.0;
+	const int32 NumCenterPts = ProjectionCache.Points2D.Num();
+	const int32 NumCenterSegs = ProjectionCache.bClosed ? NumCenterPts : (NumCenterPts - 1);
+
+	auto MakeUVFromArcAndV = [&Style, &ProjectionCache, SafeUVTileLen](const double ArcLenCm, const double NormV) -> FVector2D
+	{
+		const double ClampedV = FMath::Clamp(NormV, 0.0, 1.0);
+		if (Style.UVMode == ERVDUVMode::NormalizedAlongPath)
+		{
+			const double Prog = (ProjectionCache.TotalArcLength2D > 1e-4)
+				? FMath::Clamp(ArcLenCm / ProjectionCache.TotalArcLength2D, 0.0, 1.0)
+				: 0.0;
+			return FVector2D(static_cast<float>(Prog), static_cast<float>(ClampedV));
+		}
+		return FVector2D(static_cast<float>(ArcLenCm / SafeUVTileLen), static_cast<float>(ClampedV));
+	};
+
+	auto FindBestStraightSegmentForCentroid = [&ProjectionCache, NumCenterPts, NumCenterSegs, HalfWidth, &SegTrimStartCm, &SegTrimEndCm](const FVector2d& Centroid) -> int32
+	{
+		int32 BestSeg = INDEX_NONE;
+		double BestScoreDistSq = TNumericLimits<double>::Max();
+		const double MaxValidLatSq = (HalfWidth * 1.18) * (HalfWidth * 1.18);
+
+		for (int32 s = 0; s < NumCenterSegs; ++s)
+		{
+			const FVector2d& A = ProjectionCache.Points2D[s];
+			const FVector2d& B = ProjectionCache.Points2D[(s + 1) % NumCenterPts];
+			const FVector2d AB = B - A;
+			const double SegLen = AB.Length();
+			if (SegLen <= 1e-4)
+			{
+				continue;
+			}
+			const FVector2d Dir = AB / SegLen;
+			const double Along = FVector2d::DotProduct(Centroid - A, Dir);
+			const double TrimS = SegTrimStartCm.IsValidIndex(s) ? SegTrimStartCm[s] : 0.0;
+			const double TrimE = SegTrimEndCm.IsValidIndex(s) ? SegTrimEndCm[s] : 0.0;
+
+			// 仅接受重心落在直道有效投影区间内的段（微留 1.5cm 容差防切面边界浮点误差）
+			if (Along < TrimS - 1.5 || Along > SegLen - TrimE + 1.5)
+			{
+				continue;
+			}
+			const FVector2d ProjPt = A + Dir * FMath::Clamp(Along, 0.0, SegLen);
+			const double DistSq = FVector2d::DistSquared(Centroid, ProjPt);
+			if (DistSq <= MaxValidLatSq && DistSq < BestScoreDistSq)
+			{
+				BestScoreDistSq = DistSq;
+				BestSeg = s;
+			}
+		}
+		return BestSeg;
+	};
 
 	for (const FGeneralPolygon2d& GeneralPoly : CleanPolygons)
 	{
@@ -853,51 +1661,79 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 		OutMeshData.ExpectedNetAreaCm2 += ComputeGeneralPolygonNetArea(GeneralPoly);
 
 		TArray<FVector2d> TriVerts2D;
-		const TArray<FIndex3i> Tris = ConstrainedDelaunayTriangulateWithVertices<double>(GeneralPoly, TriVerts2D);
-		if (TriVerts2D.Num() < 3 || Tris.IsEmpty())
+		TArray<FIndex3i> Tris;
+		if (bUseFlowAlignedUV)
 		{
-			continue;
+			if (!TriangulateRibbonPolygonEnhanced(
+				GeneralPoly,
+				ProjectionCache,
+				CornerSectors,
+				SegTrimStartCm,
+				SegTrimEndCm,
+				HalfWidth,
+				FMath::Max(32.0, EffectiveSubdivLenCm),
+				TriVerts2D,
+				Tris))
+			{
+				continue;
+			}
+		}
+		else
+		{
+			Tris = ConstrainedDelaunayTriangulateWithVertices<double>(GeneralPoly, TriVerts2D);
+			if (TriVerts2D.Num() < 3 || Tris.IsEmpty())
+			{
+				continue;
+			}
+		}
+
+		// 预计算每个唯一 2D 顶点的几何基准投影（确保同位置顶点 XYZ 高度完全一致，零 3D 裂缝）
+		const int32 NumPolyVerts = TriVerts2D.Num();
+		TArray<FCenterlineProjectionCache::FProjectionResult> BaseProj;
+		BaseProj.SetNum(NumPolyVerts);
+		for (int32 v = 0; v < NumPolyVerts; ++v)
+		{
+			BaseProj[v] = ProjectionCache.Project2DPoint(TriVerts2D[v]);
 		}
 
 		const int32 TopBaseVertIdx = OutMeshData.Vertices.Num();
-		const int32 NumPolyVerts = TriVerts2D.Num();
+		const int32 TopBaseTriIdx = OutMeshData.Triangles.Num();
 		const int32 Mult = Style.bGenerateBottomFace ? 2 : 1;
 
-		OutMeshData.Vertices.Reserve(OutMeshData.Vertices.Num() + NumPolyVerts * Mult);
-		OutMeshData.Normals.Reserve(OutMeshData.Normals.Num() + NumPolyVerts * Mult);
-		OutMeshData.UVs.Reserve(OutMeshData.UVs.Num() + NumPolyVerts * Mult);
-		OutMeshData.VertexColors.Reserve(OutMeshData.VertexColors.Num() + NumPolyVerts * Mult);
-		OutMeshData.Tangents.Reserve(OutMeshData.Tangents.Num() + NumPolyVerts * Mult);
+		OutMeshData.Vertices.Reserve(OutMeshData.Vertices.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
+		OutMeshData.Normals.Reserve(OutMeshData.Normals.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
+		OutMeshData.UVs.Reserve(OutMeshData.UVs.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
+		OutMeshData.VertexColors.Reserve(OutMeshData.VertexColors.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
+		OutMeshData.Tangents.Reserve(OutMeshData.Tangents.Num() + (NumPolyVerts + CornerSectors.Num() * 10) * Mult);
 		OutMeshData.Triangles.Reserve(OutMeshData.Triangles.Num() + Tris.Num() * 3 * Mult);
 
-		for (const FVector2d& V2 : TriVerts2D)
+		TMap<FVertexUVDedupeKey, int32> DedupeVertMap;
+		DedupeVertMap.Reserve(NumPolyVerts + CornerSectors.Num() * 10);
+
+		auto EmitVertexWithUV = [&](const int32 OrigIdx, const FVector2D& UV, const float ProgressAlpha) -> int32
 		{
-			const FCenterlineProjectionCache::FProjectionResult Proj = ProjectionCache.Project2DPoint(V2);
-
-			OutMeshData.Vertices.Add(FVector(V2.X, V2.Y, Proj.HeightZ));
-			OutMeshData.Normals.Add(FVector::UpVector);
-			OutMeshData.Tangents.Add(FProcMeshTangent(Proj.Tangent3D, false));
-
-			FVector2D UV = FVector2D::ZeroVector;
-			switch (Style.UVMode)
+			const FVertexUVDedupeKey Key{
+				OrigIdx,
+				FMath::RoundToInt(UV.X * 10000.0f),
+				FMath::RoundToInt(UV.Y * 10000.0f)
+			};
+			if (const int32* Existing = DedupeVertMap.Find(Key))
 			{
-			case ERVDUVMode::NormalizedAlongPath:
-				UV.X = static_cast<float>(Proj.NormalizedProgress);
-				UV.Y = static_cast<float>(FMath::Clamp(0.5 + Proj.SignedLateralDistCm / FullWidthCm, 0.0, 1.0));
-				break;
-			case ERVDUVMode::PlanarXY:
-				UV.X = static_cast<float>(V2.X / SafeUVTileLen);
-				UV.Y = static_cast<float>(V2.Y / SafeUVTileLen);
-				break;
-			case ERVDUVMode::AlongPathTiled:
-			default:
-				UV.X = static_cast<float>(Proj.ArcLengthCm / SafeUVTileLen);
-				UV.Y = static_cast<float>(FMath::Clamp(0.5 + Proj.SignedLateralDistCm / FullWidthCm, 0.0, 1.0));
-				break;
+				return *Existing;
 			}
+
+			const int32 NewIdx = OutMeshData.Vertices.Num();
+			const FVector2d& V2 = TriVerts2D[OrigIdx];
+			const FCenterlineProjectionCache::FProjectionResult& BP = BaseProj[OrigIdx];
+
+			OutMeshData.Vertices.Add(FVector(V2.X, V2.Y, BP.HeightZ));
+			OutMeshData.Normals.Add(FVector::UpVector);
+			OutMeshData.Tangents.Add(FProcMeshTangent(BP.Tangent3D, false));
 			OutMeshData.UVs.Add(UV);
-			OutMeshData.VertexColors.Add(FMath::Lerp(Style.StartColor, Style.EndColor, static_cast<float>(Proj.NormalizedProgress)));
-		}
+			OutMeshData.VertexColors.Add(FMath::Lerp(Style.StartColor, Style.EndColor, FMath::Clamp(ProgressAlpha, 0.0f, 1.0f)));
+			DedupeVertMap.Add(Key, NewIdx);
+			return NewIdx;
+		};
 
 		for (const FIndex3i& Tri : Tris)
 		{
@@ -912,23 +1748,161 @@ bool FRVDGeometryBuilder::BuildRibbonMesh(
 			}
 
 			OutMeshData.TriangulatedAreaCm2 += FMath::Abs(SignedArea2) * 0.5;
-			if (SignedArea2 > 0.0)
+
+			const int32 OrigIndices[3] = { Tri.A, Tri.B, Tri.C };
+			FVector2D TriUVs[3];
+			float TriProgs[3] = { 0.0f, 0.0f, 0.0f };
+
+			if (!bUseFlowAlignedUV)
 			{
-				OutMeshData.Triangles.Add(TopBaseVertIdx + Tri.A);
-				OutMeshData.Triangles.Add(TopBaseVertIdx + Tri.C);
-				OutMeshData.Triangles.Add(TopBaseVertIdx + Tri.B);
+				for (int32 c = 0; c < 3; ++c)
+				{
+					const FVector2d& V2 = TriVerts2D[OrigIndices[c]];
+					TriUVs[c] = FVector2D(static_cast<float>(V2.X / SafeUVTileLen), static_cast<float>(V2.Y / SafeUVTileLen));
+					TriProgs[c] = static_cast<float>(BaseProj[OrigIndices[c]].NormalizedProgress);
+				}
 			}
 			else
 			{
-				OutMeshData.Triangles.Add(TopBaseVertIdx + Tri.A);
-				OutMeshData.Triangles.Add(TopBaseVertIdx + Tri.B);
-				OutMeshData.Triangles.Add(TopBaseVertIdx + Tri.C);
+				const FVector2d Centroid = (TriVerts2D[Tri.A] + TriVerts2D[Tri.B] + TriVerts2D[Tri.C]) / 3.0;
+
+				// 优先判定三角形是否归属于某个合法拐角极坐标扇区
+				const FRibbonCornerSector* MatchedSector = nullptr;
+				double DummyAlpha = 0.0;
+				double DummyRad = 0.0;
+				for (const FRibbonCornerSector& Sector : CornerSectors)
+				{
+					if (Sector.EvaluatePoint(Centroid, DummyAlpha, DummyRad, 1.5, 0.015))
+					{
+						MatchedSector = &Sector;
+						break;
+					}
+				}
+
+				if (MatchedSector)
+				{
+					const double VInner = (MatchedSector->InnerSign > 0.0) ? 1.0 : 0.0;
+					const double VOuter = (MatchedSector->OuterSign > 0.0) ? 1.0 : 0.0;
+
+					double Alphas[3] = { 0.5, 0.5, 0.5 };
+					double RadRatios[3] = { 0.0, 0.0, 0.0 };
+					bool bIsApex[3] = { false, false, false };
+					double NonApexAlphaSum = 0.0;
+					int32 NonApexCount = 0;
+
+					for (int32 c = 0; c < 3; ++c)
+					{
+						const FVector2d& V2 = TriVerts2D[OrigIndices[c]];
+						if (FVector2d::DistSquared(V2, MatchedSector->InnerApex) <= 2.25)
+						{
+							bIsApex[c] = true;
+							RadRatios[c] = 0.0;
+						}
+						else
+						{
+							double Alpha = 0.5;
+							double RadRatio = 0.5;
+							if (!MatchedSector->EvaluatePoint(V2, Alpha, RadRatio, 10.0, 0.12))
+							{
+								const FVector2d W = V2 - MatchedSector->InnerApex;
+								const double Dist = W.Length();
+								const FVector2d WHat = (Dist > 1e-4) ? (W / Dist) : MatchedSector->OuterBisector;
+								const double CrossV = (MatchedSector->OuterNormIn.X * WHat.Y - MatchedSector->OuterNormIn.Y * WHat.X) * MatchedSector->TurnSign;
+								const double DotV = FVector2d::DotProduct(MatchedSector->OuterNormIn, WHat);
+								Alpha = FMath::Clamp(FMath::Atan2(CrossV, DotV) / FMath::Max(1e-5, MatchedSector->TurnAngleRad), 0.0, 1.0);
+								RadRatio = FMath::Clamp(Dist / FMath::Max(1.0, MatchedSector->ComputeOuterBoundaryDistance(WHat)), 0.0, 1.0);
+							}
+							Alphas[c] = Alpha;
+							RadRatios[c] = RadRatio;
+							NonApexAlphaSum += Alpha;
+							++NonApexCount;
+						}
+					}
+
+					const double ApexAvgAlpha = (NonApexCount > 0) ? (NonApexAlphaSum / static_cast<double>(NonApexCount)) : 0.5;
+					for (int32 c = 0; c < 3; ++c)
+					{
+						const double UseAlpha = bIsApex[c] ? ApexAvgAlpha : Alphas[c];
+						const double ArcCm = FMath::Lerp(MatchedSector->ArcInCm, MatchedSector->ArcOutCm, UseAlpha);
+						const double NormV = FMath::Lerp(VInner, VOuter, RadRatios[c]);
+						TriUVs[c] = MakeUVFromArcAndV(ArcCm, NormV);
+						TriProgs[c] = (ProjectionCache.TotalArcLength2D > 1e-4)
+							? static_cast<float>(FMath::Clamp(ArcCm / ProjectionCache.TotalArcLength2D, 0.0, 1.0))
+							: 0.0f;
+					}
+				}
+				else
+				{
+					// 直道段：使用重心归属的直道局部正交坐标系计算 3 个角点 UV，确保紧贴内角点处零斜向拉扯！
+					const int32 StraightSeg = FindBestStraightSegmentForCentroid(Centroid);
+					if (StraightSeg != INDEX_NONE)
+					{
+						const int32 NextPtIdx = (StraightSeg + 1) % NumCenterPts;
+						const FVector2d& SegA = ProjectionCache.Points2D[StraightSeg];
+						const FVector2d& SegB = ProjectionCache.Points2D[NextPtIdx];
+						const FVector2d AB = SegB - SegA;
+						const double SegLen = FMath::Max(1e-4, AB.Length());
+						const FVector2d Dir = AB / SegLen;
+						const FVector2d Right2D(-Dir.Y, Dir.X);
+						const double SegStartArc = ProjectionCache.AccumArcLengths2D[StraightSeg];
+						const double SegEndArc = (ProjectionCache.bClosed && NextPtIdx == 0)
+							? ProjectionCache.TotalArcLength2D
+							: ProjectionCache.AccumArcLengths2D[NextPtIdx];
+
+						for (int32 c = 0; c < 3; ++c)
+						{
+							const FVector2d& V2 = TriVerts2D[OrigIndices[c]];
+							const FVector2d Rel = V2 - SegA;
+							const double Along = FMath::Clamp(FVector2d::DotProduct(Rel, Dir), 0.0, SegLen);
+							const double Lat = FVector2d::DotProduct(Rel, Right2D);
+							const double ArcCm = FMath::Lerp(SegStartArc, SegEndArc, Along / SegLen);
+							const double NormV = 0.5 + Lat / FullWidthCm;
+							TriUVs[c] = MakeUVFromArcAndV(ArcCm, NormV);
+							TriProgs[c] = (ProjectionCache.TotalArcLength2D > 1e-4)
+								? static_cast<float>(FMath::Clamp(ArcCm / ProjectionCache.TotalArcLength2D, 0.0, 1.0))
+								: 0.0f;
+						}
+					}
+					else
+					{
+						// 末端箭头或极限折叠发卡弯退化区：使用已修复外圆弧径向距离的投影基准
+						for (int32 c = 0; c < 3; ++c)
+						{
+							const FCenterlineProjectionCache::FProjectionResult& BP = BaseProj[OrigIndices[c]];
+							const double NormV = 0.5 + BP.SignedLateralDistCm / FullWidthCm;
+							TriUVs[c] = MakeUVFromArcAndV(BP.ArcLengthCm, NormV);
+							TriProgs[c] = static_cast<float>(BP.NormalizedProgress);
+						}
+					}
+				}
+			}
+
+			const int32 EmittedA = EmitVertexWithUV(OrigIndices[0], TriUVs[0], TriProgs[0]);
+			const int32 EmittedB = EmitVertexWithUV(OrigIndices[1], TriUVs[1], TriProgs[1]);
+			const int32 EmittedC = EmitVertexWithUV(OrigIndices[2], TriUVs[2], TriProgs[2]);
+
+			if (SignedArea2 > 0.0)
+			{
+				OutMeshData.Triangles.Add(EmittedA);
+				OutMeshData.Triangles.Add(EmittedC);
+				OutMeshData.Triangles.Add(EmittedB);
+			}
+			else
+			{
+				OutMeshData.Triangles.Add(EmittedA);
+				OutMeshData.Triangles.Add(EmittedB);
+				OutMeshData.Triangles.Add(EmittedC);
 			}
 		}
 
 		if (Style.bGenerateBottomFace)
 		{
-			AppendBottomFaceMirror(OutMeshData, TopBaseVertIdx, NumPolyVerts, TriVerts2D, Tris);
+			AppendBottomFaceMirrorFromEmittedRange(
+				OutMeshData,
+				TopBaseVertIdx,
+				OutMeshData.Vertices.Num() - TopBaseVertIdx,
+				TopBaseTriIdx,
+				OutMeshData.Triangles.Num() - TopBaseTriIdx);
 		}
 	}
 

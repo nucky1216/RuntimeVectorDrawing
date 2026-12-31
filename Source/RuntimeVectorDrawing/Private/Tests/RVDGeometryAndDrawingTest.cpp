@@ -578,4 +578,137 @@ bool FRVDEditorPresetsAndWallStylesTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FRVDRibbonCornerUVUniformFlowTest,
+	"RuntimeVectorDrawing.Geometry.RibbonCornerUVContinuityAndUniformFlow",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FRVDRibbonCornerUVUniformFlowTest::RunTest(const FString& Parameters)
+{
+	using namespace RVDTestHelpers;
+
+	// 1. 90° L 形宽条带（精确复现 240cm 宽直角弯道：P0=(0,0) -> P1=(750,0) -> P2=(750,750)）
+	const TArray<FVector> RightAngle = {
+		FVector(0.0, 0.0, 0.0),
+		FVector(750.0, 0.0, 0.0),
+		FVector(750.0, 750.0, 0.0)
+	};
+
+	const ERVDRibbonJoinType JoinTypes[3] = {
+		ERVDRibbonJoinType::Round,
+		ERVDRibbonJoinType::Square,
+		ERVDRibbonJoinType::Miter
+	};
+
+	for (const ERVDRibbonJoinType Join : JoinTypes)
+	{
+		FRVDRibbonStyle Style;
+		Style.WidthCm = 240.0f;
+		Style.JoinType = Join;
+		Style.EndType = ERVDRibbonEndType::Butt;
+		Style.bEnableEndArrowHead = false;
+		Style.UVMode = ERVDUVMode::AlongPathTiled;
+		Style.UVTileLengthCm = 400.0f;
+
+		FRVDMeshData Mesh;
+		TestTrue(FString::Printf(TEXT("90° 宽条带 (Join=%d) 应构建成功"), static_cast<int32>(Join)),
+			FRVDGeometryBuilder::BuildRibbonMesh(RightAngle, Style, Mesh));
+		VerifyTopSurface2DFoldFree(*this, Mesh, TEXT("90°宽条带拐角UV"));
+
+		// 检查外角区所有位于外轮廓上的顶点：
+		// 对 P0=(0,0)->P1=(750,0)->P2=(750,750)，内侧在 +Y/-X (V=1)，外侧圆弧在 +X/-Y (V=0)
+		// 1) 外圆弧上所有顶点 V 必须锁定在 0.0 附近（绝不得错误掉到 0.5！）
+		// 2) 外圆弧上 U 必须随角度推进（跨度显著大于 0，绝不得塌缩为常数！）
+		int32 OuterCornerVertCount = 0;
+		float MinOuterU = TNumericLimits<float>::Max();
+		float MaxOuterU = TNumericLimits<float>::Lowest();
+		float MaxOuterVErr = 0.0f;
+
+		for (int32 i = 0; i < Mesh.Vertices.Num(); ++i)
+		{
+			const FVector& P = Mesh.Vertices[i];
+			const FVector2D& UV = Mesh.UVs[i];
+			// 落在外圆弧/外拐角包络区（X > 755 且 Y < -5）
+			if (P.X > 755.0 && P.Y < -5.0)
+			{
+				const double DistFromCorner = FVector2d::Distance(FVector2d(P.X, P.Y), FVector2d(750.0, 0.0));
+				if (DistFromCorner >= 115.0)
+				{
+					++OuterCornerVertCount;
+					MinOuterU = FMath::Min(MinOuterU, UV.X);
+					MaxOuterU = FMath::Max(MaxOuterU, UV.X);
+					MaxOuterVErr = FMath::Max(MaxOuterVErr, FMath::Abs(UV.Y - 0.0f));
+				}
+			}
+		}
+
+		if (Join == ERVDRibbonJoinType::Round)
+		{
+			TestTrue(FString::Printf(TEXT("Round 外圆弧应包含多个边界顶点(实际=%d)"), OuterCornerVertCount), OuterCornerVertCount >= 3);
+			TestTrue(FString::Printf(TEXT("Round 外圆弧所有边界顶点 V 必须精准锁定 0.0 (最大误差=%.4f < 0.03)"), MaxOuterVErr), MaxOuterVErr < 0.03f);
+			TestTrue(FString::Printf(TEXT("Round 外圆弧 U 必须随角度连续推进而非塌缩为常数 (U范围=%.3f..%.3f, 跨度=%.3f)"),
+				MinOuterU, MaxOuterU, MaxOuterU - MinOuterU), (MaxOuterU - MinOuterU) > 0.15f);
+		}
+
+		// 检查两段直道上的每个顶点（避开拐角扇区）：
+		// 直道 1 (X < 620): U 必须精确等于 X / 400.0
+		// 直道 2 (Y > 130): U 必须精确等于 (750 + Y) / 400.0
+		float MaxStraightUErr = 0.0f;
+		int32 CheckedStraightVerts = 0;
+		for (int32 i = 0; i < Mesh.Vertices.Num(); ++i)
+		{
+			const FVector& P = Mesh.Vertices[i];
+			const FVector2D& UV = Mesh.UVs[i];
+			if (P.X < 620.0)
+			{
+				const float ExpectedU = static_cast<float>(P.X / 400.0);
+				MaxStraightUErr = FMath::Max(MaxStraightUErr, FMath::Abs(UV.X - ExpectedU));
+				++CheckedStraightVerts;
+			}
+			else if (P.Y > 130.0)
+			{
+				const float ExpectedU = static_cast<float>((750.0 + P.Y) / 400.0);
+				MaxStraightUErr = FMath::Max(MaxStraightUErr, FMath::Abs(UV.X - ExpectedU));
+				++CheckedStraightVerts;
+			}
+		}
+		TestTrue(FString::Printf(TEXT("直道校验顶点数应 >= 10 (实际=%d)"), CheckedStraightVerts), CheckedStraightVerts >= 10);
+		TestTrue(FString::Printf(TEXT("两段直道 U 误差必须 < 0.015 确保绝无斜向拉扯 (Join=%d, MaxErr=%.4f)"),
+			static_cast<int32>(Join), MaxStraightUErr), MaxStraightUErr < 0.015f);
+	}
+
+	// 2. 30° 极限超宽发卡弯外圆弧径向 V 校验（即使退化为径向兜底，外圆弧边缘 V 也绝不掉到 0.5）
+	{
+		const TArray<FVector> Hairpin = { FVector(0, 0, 0), FVector(800, 0, 0), FVector(140, 380, 0) };
+		FRVDRibbonStyle Style;
+		Style.WidthCm = 480.0f;
+		Style.JoinType = ERVDRibbonJoinType::Round;
+		Style.bEnableEndArrowHead = false;
+
+		FRVDMeshData Mesh;
+		TestTrue(TEXT("480cm 超宽发卡弯构建应成功"), FRVDGeometryBuilder::BuildRibbonMesh(Hairpin, Style, Mesh));
+		VerifyTopSurface2DFoldFree(*this, Mesh, TEXT("480cm发卡弯UV检验"));
+
+		float MaxArcVErr = 0.0f;
+		int32 ArcOuterPts = 0;
+		for (int32 i = 0; i < Mesh.Vertices.Num(); ++i)
+		{
+			const FVector& P = Mesh.Vertices[i];
+			if (P.X > 850.0)
+			{
+				const double Dist = FVector2d::Distance(FVector2d(P.X, P.Y), FVector2d(800.0, 0.0));
+				if (Dist > 235.0)
+				{
+					++ArcOuterPts;
+					MaxArcVErr = FMath::Max(MaxArcVErr, FMath::Abs(Mesh.UVs[i].Y - 0.0f));
+				}
+			}
+		}
+		TestTrue(FString::Printf(TEXT("发卡弯外圆弧边界顶点 V 必须锁定外侧 0.0 (Pts=%d, MaxErr=%.4f < 0.05)"), ArcOuterPts, MaxArcVErr),
+			ArcOuterPts >= 3 && MaxArcVErr < 0.05f);
+	}
+
+	return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
