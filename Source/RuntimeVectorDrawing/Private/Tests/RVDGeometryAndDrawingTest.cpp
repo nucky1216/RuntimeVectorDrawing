@@ -1,8 +1,11 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
 #include "Misc/AutomationTest.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
 #include "Engine/DataTable.h"
 #include "Engine/World.h"
+#include "JsonObjectWrapper.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialInterface.h"
 #include "RVDDrawingSubsystem.h"
@@ -12,6 +15,8 @@
 #include "RVDPOIActor.h"
 #include "RVDPrimitivesComponent.h"
 #include "RVDVectorShapeActor.h"
+#include "Serialization/JsonReader.h"
+#include "Serialization/JsonSerializer.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -876,11 +881,11 @@ bool FRVDCircleEllipseAndVertexBeamsTest::RunTest(const FString& Parameters)
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
-	FRVDJsonLibraryGenerationTest,
-	"RuntimeVectorDrawing.JSON.JsonLibrarySpawnBatchAndUpdate",
+	FRVDNativeJsonGenerationTest,
+	"RuntimeVectorDrawing.JSON.NativeJsonSpawnBatchUpdateAndExport",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
-bool FRVDJsonLibraryGenerationTest::RunTest(const FString& Parameters)
+bool FRVDNativeJsonGenerationTest::RunTest(const FString& Parameters)
 {
 	UWorld* TestWorld = UWorld::CreateWorld(EWorldType::Game, false, FName(TEXT("RVDJsonTestWorld")));
 	if (!TestNotNull(TEXT("应成功创建 JSON 独立测试 World"), TestWorld))
@@ -898,7 +903,16 @@ bool FRVDJsonLibraryGenerationTest::RunTest(const FString& Parameters)
 		Cfg.bEnableBuiltInMouseInput = false;
 		Sub->SetInteractionConfig(Cfg);
 
-		// 1) 使用 BuildExampleJsonLibraryObject + SpawnFromJsonLibraryObject 逐一生成 5 类图元
+		// 1) 预校验 API：合法与非法 JSON 分别验证
+		FString ValErr;
+		TestTrue(TEXT("批量标准示例 JSON 预校验必须通过"),
+			URVDJsonBlueprintLibrary::ValidateJsonString(URVDJsonBlueprintLibrary::GetBatchExampleJsonString(), ValErr));
+		TestFalse(TEXT("缺少 type 的 JSON 预校验必须拒绝"),
+			URVDJsonBlueprintLibrary::ValidateJsonString(TEXT("{\"points\":[[0,0,0],[100,0,0]]}"), ValErr));
+		TestFalse(TEXT("点数不足的 polygon 预校验必须拒绝"),
+			URVDJsonBlueprintLibrary::ValidateJsonString(TEXT("{\"type\":\"polygon\",\"points\":[[0,0,0],[100,0,0]]}"), ValErr));
+
+		// 2) 使用 GetExampleJsonString + SpawnFromJsonString 逐一生成 5 类图元
 		const ERVDPrimitiveType AllTypes[5] = {
 			ERVDPrimitiveType::POI,
 			ERVDPrimitiveType::Ribbon,
@@ -910,13 +924,14 @@ bool FRVDJsonLibraryGenerationTest::RunTest(const FString& Parameters)
 		FGuid FirstRibbonId;
 		for (const ERVDPrimitiveType Type : AllTypes)
 		{
-			const FJsonLibraryObject ExampleObj = URVDJsonBlueprintLibrary::BuildExampleJsonLibraryObject(Type);
-			TestTrue(FString::Printf(TEXT("类型 %d 示例 JsonLibraryObject 必须有效"), static_cast<int32>(Type)), ExampleObj.IsValid());
+			const FString ExampleStr = URVDJsonBlueprintLibrary::GetExampleJsonString(Type);
+			TestTrue(FString::Printf(TEXT("类型 %d 示例 JSON 预校验应通过"), static_cast<int32>(Type)),
+				URVDJsonBlueprintLibrary::ValidateJsonString(ExampleStr, ValErr));
 
 			FGuid SpawnedId;
 			FString ErrMsg;
-			const bool bSpawned = URVDJsonBlueprintLibrary::SpawnFromJsonLibraryObject(TestWorld, ExampleObj, SpawnedId, ErrMsg);
-			TestTrue(FString::Printf(TEXT("类型 %d 通过 JsonLibraryObject 生成应成功 (Err=%s)"), static_cast<int32>(Type), *ErrMsg),
+			const bool bSpawned = URVDJsonBlueprintLibrary::SpawnFromJsonString(TestWorld, ExampleStr, SpawnedId, ErrMsg);
+			TestTrue(FString::Printf(TEXT("类型 %d 通过 SpawnFromJsonString 生成应成功 (Err=%s)"), static_cast<int32>(Type), *ErrMsg),
 				bSpawned && SpawnedId.IsValid());
 			if (Type == ERVDPrimitiveType::Ribbon)
 			{
@@ -925,38 +940,153 @@ bool FRVDJsonLibraryGenerationTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("5 类示例图元逐一生成后总数应为 5"), Sub->GetDrawnItemCount(), 5);
 
-		// 2) 原地热更新条带控制点与宽度
-		const FJsonLibraryObject UpdateObj = FJsonLibraryObject::Parse(TEXT("{"
+		// 3) 原地热更新条带控制点、宽度、颜色与光束
+		const FString UpdateJson = TEXT("{"
 			"\"points\": [[0,0,0],[1500,0,0],[1500,1500,0]],"
 			"\"style\": {\"widthCm\": 320, \"color\": \"#FF6B35FF\"},"
 			"\"vertexBeams\": {\"enabled\": true, \"heightCm\": 500}"
-			"}"));
+			"}");
 		FString UpdateErr;
 		TestTrue(FString::Printf(TEXT("原地热更新条带应成功 (Err=%s)"), *UpdateErr),
-			URVDJsonBlueprintLibrary::UpdateItemFromJsonLibraryObject(TestWorld, FirstRibbonId, UpdateObj, UpdateErr));
+			URVDJsonBlueprintLibrary::UpdateItemFromJsonString(TestWorld, FirstRibbonId, UpdateJson, UpdateErr));
 		FRVDDrawnItemRecord UpdatedRec;
 		TestTrue(TEXT("应能查回更新后的条带记录"), Sub->GetDrawnItemRecord(FirstRibbonId, UpdatedRec));
 		TestTrue(FString::Printf(TEXT("更新后的条带长度(%.1fcm)应接近 3000cm"), UpdatedRec.LengthOrPerimeterCm),
 			UpdatedRec.LengthOrPerimeterCm > 2800.0f);
 
-		// 3) FJsonLibraryList 批量生成 3 个图元（含圆形雷达、关键字换肤多边形与带光束条带）
-		const FString BatchJson = TEXT("["
+		// 4) 批量生成 3 个图元（覆盖 {"items":[...]} 包装对象格式 + 关键字换肤 + 雷达围墙）
+		const FString BatchWrappedJson = TEXT("{\"items\":["
 			"{\"type\":\"circle\",\"center\":[2000,0,0],\"style\":{\"radiusCm\":450,\"fillStyle\":\"RadarSweep\",\"wallHeightCm\":200,\"wallStyle\":\"EnergyCurtain\"}},"
 			"{\"type\":\"polygon\",\"points\":[[0,2000,0],[800,2000,0],[800,2800,0],[0,2800,0]],\"materialPreset\":\"蜂窝\",\"style\":{\"wallHeightCm\":240,\"topCap\":true}},"
 			"{\"type\":\"ribbon\",\"points\":[[-500,0,0],[-500,900,0]],\"style\":{\"widthCm\":180,\"patternMode\":\"Dashed\"},\"vertexBeams\":true}"
-			"]");
-		const FJsonLibraryList BatchList = FJsonLibraryList::Parse(BatchJson);
-		TestTrue(TEXT("批量 FJsonLibraryList 解析必须有效"), BatchList.IsValid());
-
+			"]}");
 		TArray<FGuid> BatchIds;
 		FString BatchErr;
-		const int32 BatchCount = URVDJsonBlueprintLibrary::SpawnBatchFromJsonLibraryList(TestWorld, BatchList, BatchIds, BatchErr);
+		const int32 BatchCount = URVDJsonBlueprintLibrary::SpawnBatchFromJsonString(TestWorld, BatchWrappedJson, BatchIds, BatchErr);
 		TestEqual(FString::Printf(TEXT("批量应成功生成 3 个图元 (Err=%s)"), *BatchErr), BatchCount, 3);
-		TestEqual(TEXT("全部图元总数应为 8"), Sub->GetDrawnItemCount(), 8);
 
-		// 4) 导出为 FJsonLibraryList
-		const FJsonLibraryList Exported = URVDJsonBlueprintLibrary::ExportDrawnItemsToJsonLibraryList(TestWorld);
-		TestEqual(TEXT("导出的 JsonLibraryList 元素数应等于 8"), Exported.Count(), 8);
+		// 5) C++ 零拷贝原生 TSharedPtr<FJsonObject> 重载校验
+		{
+			TSharedRef<FJsonObject> NativeObj = MakeShared<FJsonObject>();
+			NativeObj->SetStringField(TEXT("type"), TEXT("circle"));
+			TArray<TSharedPtr<FJsonValue>> CenterArr;
+			CenterArr.Add(MakeShared<FJsonValueNumber>(-1000.0));
+			CenterArr.Add(MakeShared<FJsonValueNumber>(500.0));
+			CenterArr.Add(MakeShared<FJsonValueNumber>(0.0));
+			NativeObj->SetArrayField(TEXT("center"), CenterArr);
+			NativeObj->SetNumberField(TEXT("radiusCm"), 360.0);
+
+			FGuid NativeId;
+			FString NativeErr;
+			TestTrue(FString::Printf(TEXT("C++ 原生 FJsonObject 零拷贝生成应成功 (Err=%s)"), *NativeErr),
+				URVDJsonBlueprintLibrary::SpawnFromJsonObject(TestWorld, NativeObj, NativeId, NativeErr) && NativeId.IsValid());
+
+			TSharedRef<FJsonObject> PatchObj = MakeShared<FJsonObject>();
+			PatchObj->SetNumberField(TEXT("radiusCm"), 520.0);
+			TestTrue(TEXT("C++ 原生 FJsonObject 零拷贝热更新应成功"),
+				URVDJsonBlueprintLibrary::UpdateItemFromJsonObject(TestWorld, NativeId, PatchObj, NativeErr));
+		}
+
+		// 5.5) 可选结构体自动桥接：验证 UE 原生 FJsonObjectWrapper（零拷贝快路径）
+		{
+			FJsonObjectWrapper Wrapper;
+			TestTrue(TEXT("FJsonObjectWrapper 解析示例 JSON 应成功"),
+				Wrapper.JsonObjectFromString(TEXT("{\"type\":\"circle\",\"center\":[800,-800,0],\"radiusCm\":300,\"fillStyle\":\"RadarSweep\"}")));
+			FGuid WrapperId;
+			FString WrapperErr;
+			TestTrue(FString::Printf(TEXT("通过 SpawnFromStruct(FJsonObjectWrapper) 生成应成功 (Err=%s)"), *WrapperErr),
+				URVDJsonBlueprintLibrary::SpawnFromStruct(TestWorld, Wrapper, WrapperId, WrapperErr) && WrapperId.IsValid());
+
+			FJsonObjectWrapper PatchWrapper;
+			PatchWrapper.JsonObjectFromString(TEXT("{\"radiusCm\":440,\"wallHeightCm\":180}"));
+			TestTrue(FString::Printf(TEXT("通过 UpdateItemFromStruct(FJsonObjectWrapper) 热更新应成功 (Err=%s)"), *WrapperErr),
+				URVDJsonBlueprintLibrary::UpdateItemFromStruct(TestWorld, WrapperId, PatchWrapper, WrapperErr));
+		}
+
+		int32 ExpectedTotalItems = 10;
+
+		// 5.6) 若当前宿主项目存在第三方 JsonLibrary，实弹验证零依赖反射可选桥接（FJsonLibraryObject & FJsonLibraryList）
+		if (UClass* JsonLibHelpers = FindObject<UClass>(nullptr, TEXT("/Script/JsonLibrary.JsonLibraryHelpers")))
+		{
+			auto InvokeJsonLibParseAndRun = [&](const TCHAR* ParseFnName, const FString& RawText, const bool bBatchMode)
+			{
+				UFunction* ParseFn = JsonLibHelpers->FindFunctionByName(ParseFnName);
+				if (!TestNotNull(FString::Printf(TEXT("应找到 JsonLibraryHelpers::%s"), ParseFnName), ParseFn))
+				{
+					return;
+				}
+				FStrProperty* TextProp = nullptr;
+				FStructProperty* RetStructProp = CastField<FStructProperty>(ParseFn->GetReturnProperty());
+				for (TFieldIterator<FProperty> It(ParseFn); It; ++It)
+				{
+					if (!It->HasAnyPropertyFlags(CPF_ReturnParm))
+					{
+						if (FStrProperty* SP = CastField<FStrProperty>(*It))
+						{
+							TextProp = SP;
+							break;
+						}
+					}
+				}
+				if (!TestNotNull(TEXT("Parse 文本参数与返回结构体应有效"), TextProp) || !TestNotNull(TEXT("返回结构体属性应有效"), RetStructProp))
+				{
+					return;
+				}
+
+				TArray<uint8> ParmsBuf;
+				ParmsBuf.AddZeroed(ParseFn->ParmsSize);
+				for (TFieldIterator<FProperty> It(ParseFn); It; ++It)
+				{
+					(*It)->InitializeValue_InContainer(ParmsBuf.GetData());
+				}
+				TextProp->SetPropertyValue_InContainer(ParmsBuf.GetData(), RawText);
+				JsonLibHelpers->GetDefaultObject()->ProcessEvent(ParseFn, ParmsBuf.GetData());
+
+				const void* ReturnedStructPtr = RetStructProp->ContainerPtrToValuePtr<void>(ParmsBuf.GetData());
+				if (!bBatchMode)
+				{
+					FGuid BridgeId;
+					FString BridgeErr;
+					TestTrue(FString::Printf(TEXT("JsonLibraryObject 反射可选桥接生成应成功 (Err=%s)"), *BridgeErr),
+						URVDJsonBlueprintLibrary::SpawnFromUStruct(TestWorld, RetStructProp->Struct, ReturnedStructPtr, BridgeId, BridgeErr)
+						&& BridgeId.IsValid());
+					++ExpectedTotalItems;
+				}
+				else
+				{
+					TArray<FGuid> BridgeIds;
+					FString BridgeErr;
+					const int32 SpawnedN = URVDJsonBlueprintLibrary::SpawnBatchFromUStruct(
+						TestWorld, RetStructProp->Struct, ReturnedStructPtr, BridgeIds, BridgeErr);
+					TestEqual(FString::Printf(TEXT("JsonLibraryList 反射可选桥接批量应生成 2 个图元 (Err=%s)"), *BridgeErr), SpawnedN, 2);
+					ExpectedTotalItems += SpawnedN;
+				}
+
+				for (TFieldIterator<FProperty> It(ParseFn); It; ++It)
+				{
+					(*It)->DestroyValue_InContainer(ParmsBuf.GetData());
+				}
+			};
+
+			InvokeJsonLibParseAndRun(
+				TEXT("ParseObject"),
+				TEXT("{\"type\":\"ellipse\",\"center\":[-600,-600,0],\"radiusXCm\":420,\"radiusYCm\":240,\"wallHeightCm\":180,\"vertexBeams\":true}"),
+				false);
+			InvokeJsonLibParseAndRun(
+				TEXT("ParseList"),
+				TEXT("[{\"type\":\"poi\",\"location\":[100,100,0],\"title\":\"桥接POI\"},{\"type\":\"ribbon\",\"points\":[[0,0,0],[400,0,0]],\"widthCm\":120}]"),
+				true);
+		}
+
+		TestEqual(TEXT("全部图元总数应严格匹配"), Sub->GetDrawnItemCount(), ExpectedTotalItems);
+
+		// 6) 导出为标准 JSON 数组字符串并反向解析核验条数
+		const FString ExportedJson = URVDJsonBlueprintLibrary::ExportDrawnItemsToJsonString(TestWorld, false);
+		TArray<TSharedPtr<FJsonValue>> ParsedArr;
+		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(ExportedJson);
+		TestTrue(TEXT("导出的 JSON 字符串必须能被原生 FJsonSerializer 解析为有效数组"),
+			FJsonSerializer::Deserialize(Reader, ParsedArr));
+		TestEqual(TEXT("导出的 JSON 数组元素数应与场景总数一致"), ParsedArr.Num(), ExpectedTotalItems);
 
 		Sub->ClearAllDrawnItems();
 	}

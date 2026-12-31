@@ -2,7 +2,9 @@
 
 `RuntimeVectorDrawing` 是一个**零业务耦合、可跨项目直接移植**的 Unreal Engine 5.3 运行时与编辑期 3D 矢量标绘插件。
 
-插件内置五大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形**、**圆形/椭圆形/空心环 3D 雷达围栏区域**，同时支持**顶点/拐点竖向全息光束**、**16 套零贴图依赖抗闪烁程序化材质 + 关键字索引 `DataTable`（20 条预设）**、**按当前图元类型自动显隐参数的 Details 面板**、**零入侵运行时鼠标绘制与独立编辑器调试台**，以及开箱即用的 **`JsonLibrary` + 标准 JSON 字符串快速几何生成接口**。
+插件内置五大核心标绘能力——**POI 点位图标**、**无折叠多样式宽条带线**、**防扭转 3D 管道线**、**无自交平面/3D 围墙带盖多边形**、**圆形/椭圆形/空心环 3D 雷达围栏区域**，同时支持**顶点/拐点竖向全息光束**、**16 套零贴图依赖抗闪烁程序化材质 + 关键字索引 `DataTable`（20 条预设）**、**按当前图元类型自动显隐参数的 Details 面板**、**零入侵运行时鼠标绘制与独立编辑器调试台**，以及**零第三方依赖的 UE 原生 JSON 快速几何生成接口**。
+
+> **完整接口与 JSON 协议示例文档**：请查阅 [Docs/API与JSON接口示例手册.md](Docs/API与JSON接口示例手册.md)（包含全部 5 类图元 JSON Schema、C++ 原生 `FJsonObject` 零拷贝重载、蓝图连线及第三方 JSON 插件 1 行桥接示范）。
 
 ---
 
@@ -17,29 +19,27 @@
 | **顶点竖向全息光束（VertexBeams）** | 适用于全部 4 类矢量图形的单 Mesh 合批竖向全息光束柱 + 可选贴地脉冲底环；支持按 `AllVertices / EndpointsOnly / CornersOnly / CenterOnly` 精准安放，零额外 Actor/组件开销 | 路线起终点/拐点立柱信标、围栏角柱光束、区域中心定位柱 |
 | **POI 点位图标（POI）** | 地面 SDF 雷达脉冲波纹圆盘 + 竖向导引柱 + 屏幕/编辑器 3D 双态自适应图标标题标牌，零蓝图依赖开箱即显，支持点击回调 | 兴趣点标注、交通枢纽标牌、事件告警信标 |
 | **16 套内置材质 + 关键字 DataTable** | 内置 16 套 `MTP_AfterDOF` 抗闪烁程序化材质，并汇总至 **`/RuntimeVectorDrawing/Data/DT_RVD_MaterialPresets`**（20 条中英文关键字预设），支持按关键字（如 `雷达`、`蜂窝`、`激光`、`光束`、`警示`）模糊检索与一键换肤 | 快捷换肤、业务数据映射样式、策划无代码配置 |
-| **JsonLibrary / JSON 快速生成接口** | 提供 `URVDJsonBlueprintLibrary`，同时原生支持 **`JsonLibrary`（`FJsonLibraryObject` / `FJsonLibraryList`）** 与标准 JSON 字符串的单体生成、批量生成、按 `FGuid` 原地热更新及全量导出 | 后端/算法推送矢量数据、自动化剧本生成、跨系统联动渲染 |
+| **标准 JSON + 可选结构体桥接** | 基于 UE 5.3 原生 `Json` / `JsonUtilities`（**零第三方依赖**），提供 `URVDJsonBlueprintLibrary`：支持标准 JSON 字符串单体/批量/热更新/导出、C++ 原生 `FJsonObject` 零拷贝重载，以及**零依赖反射可选桥接**（宿主装有 `JsonLibrary` 时蓝图可直接连入 `FJsonLibraryObject`/`List`，未装项目亦 100% 直接编过） | 后端/算法推送矢量数据、自动化剧本生成、跨系统联动渲染 |
 
 ---
 
 ## 2. 环境要求与跨项目接入
 
-### 2.1 运行环境与依赖插件
+### 2.1 运行环境与依赖插件（100% 零第三方依赖）
 - **引擎版本**：Unreal Engine 5.3
-- **插件依赖**：
-  - `ProceduralMeshComponent`（引擎内置）
-  - `GeometryProcessing`（引擎内置，提供 `GeometryCore` 与 `GeometryAlgorithms`）
-  - `JsonLibrary`（提供蓝图/C++ `FJsonLibraryObject` / `FJsonLibraryList` 支持）
+- **插件依赖（均为 UE 5.3 引擎内置插件）**：
+  - `ProceduralMeshComponent`
+  - `GeometryProcessing`（提供 `GeometryCore` 与 `GeometryAlgorithms`）
 - **模块隔离**：
-  - `RuntimeVectorDrawing`（`Runtime`）：全部几何、渲染、POI、运行时绘制、材质预设查表与 `JsonLibrary` 生成接口，打包零编辑器依赖。
+  - `RuntimeVectorDrawing`（`Runtime`）：全部几何、渲染、POI、运行时绘制、材质预设查表与原生 JSON 生成接口，打包零编辑器依赖、零第三方插件依赖。
   - `RuntimeVectorDrawingEditor`（`Editor`）：独立编辑器调试台（`SRVDPreviewStudioPanel`）、`ARVDVectorShapeActor` Details 面板动态显隐定制器（`FRVDVectorShapeActorDetails`）与材质/预设表烘焙 Commandlet，打包自动剔除。
 
 ### 2.2 移植到其他 UE 5.3 项目
 1. 将整个 `Plugins/RuntimeVectorDrawing/` 目录拷贝到目标项目的 `Plugins/` 下（包含 `Content/Materials/` 中 16 套 `.uasset` 材质及 `Content/Data/DT_RVD_MaterialPresets.uasset`）。
-2. 在目标项目的 `.uproject` 中启用依赖插件：
+2. 在目标项目的 `.uproject` 中启用依赖插件（无需任何外部商业/第三方插件）：
    ```json
    "Plugins": [
        { "Name": "GeometryProcessing", "Enabled": true },
-       { "Name": "JsonLibrary", "Enabled": true },
        { "Name": "RuntimeVectorDrawing", "Enabled": true }
    ]
    ```
@@ -88,20 +88,22 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
 
 ---
 
-### 方式 C：JsonLibrary / JSON 快速生成接口（含完整示例）
+### 方式 C：原生 JSON 快速生成接口（零第三方依赖）
 
-插件通过 **`URVDJsonBlueprintLibrary`** 提供基于 **`JsonLibrary`（`FJsonLibraryObject` / `FJsonLibraryList`）** 与标准 JSON 字符串的双重接口，可在蓝图或 C++ 中一行调用快速生成/批量生成/热更新任意样式几何。
+插件通过 **`URVDJsonBlueprintLibrary`** 基于 UE 5.3 原生 `Json` 模块提供单体生成、批量生成、合法性预校验、按 `FGuid` 原地热更新及全量导出接口，详见完整参考手册 [Docs/API与JSON接口示例手册.md](Docs/API与JSON接口示例手册.md)。
 
 #### 核心蓝图 / C++ API 一览
 
 | 函数名 | 输入 / 输出 | 用途 |
 | :--- | :--- | :--- |
-| `SpawnFromJsonLibraryObject` | `(WorldContext, FJsonLibraryObject, OutItemId, OutError) -> bool` | 用 `JsonLibrary` 对象生成单个图元 |
-| `SpawnBatchFromJsonLibraryList` | `(WorldContext, FJsonLibraryList, OutItemIds, OutError) -> int32` | 用 `JsonLibrary` 数组批量生成多个图元 |
-| `UpdateItemFromJsonLibraryObject` | `(WorldContext, FGuid ItemId, FJsonLibraryObject, OutError) -> bool` | 按 `FGuid` 原地热更新已有图元的点位、样式或材质预设 |
-| `ExportDrawnItemsToJsonLibraryList` | `(WorldContext) -> FJsonLibraryList` | 将当前世界全部已绘制图元导出为 `JsonLibrary` 数组 |
-| `SpawnFromJsonString` / `SpawnBatchFromJsonString` | `(WorldContext, FString JsonString, ...)` | 直接从 JSON 文本解析生成单个或批量图元 |
-| `BuildExampleJsonLibraryObject` / `GetExampleJsonString` | `(ERVDPrimitiveType)` | 直接获取各类图元的标准可运行示例对象/字符串 |
+| `SpawnFromJsonString` | `(WorldContext, FString JsonString, OutItemId, OutError) -> bool` | 用标准 JSON 对象字符串生成单个图元 |
+| `SpawnBatchFromJsonString` | `(WorldContext, FString JsonString, OutItemIds, OutError) -> int32` | 用 `[...]` 或 `{"items":[...]}` 批量生成多个图元 |
+| `UpdateItemFromJsonString` | `(WorldContext, FGuid ItemId, FString JsonString, OutError) -> bool` | 按 `FGuid` 原地热更新已有图元的点位、样式或材质预设 |
+| `ExportDrawnItemsToJsonString` | `(WorldContext, bool bPrettyPrint) -> FString` | 将当前世界全部已绘制图元导出为标准 JSON 数组字符串 |
+| `ValidateJsonString` | `(FString JsonString, OutError) -> bool` | 预校验 JSON 语法与必填坐标字段，不生成场景对象 |
+| `GetExampleJsonString` / `GetBatchExampleJsonString` | `(ERVDPrimitiveType)` | 获取单图元或全 5 类批量标准示例 JSON |
+| `SpawnFromJsonStruct` / `SpawnBatchFromJsonStruct` / `UpdateItemFromJsonStruct` | *(零依赖 `CustomThunk` 可选桥接)* | 蓝图直接连入 `FJsonLibraryObject`/`List`、`FJsonObjectWrapper` 或任意 `USTRUCT`，免手动 `Stringify` |
+| `SpawnFromJsonObject` / `SpawnFromStruct<T>` | *(纯 C++ 重载与模板)* | 原生 `TSharedPtr<FJsonObject>` 零拷贝重载与泛用结构体 1 行直调 |
 
 > **通用格式兼容规则**：
 > - **字段布局**：支持**扁平写法**或**嵌套 `"style": { ... }`** 两种结构，键名大小写不敏感；
@@ -218,25 +220,31 @@ RVD.Clear             # 清空当前世界中所有运行时已绘制的图元
 ```cpp
 #include "RVDJsonBlueprintLibrary.h"
 
-void SpawnViaJsonLibrary(const UObject* WorldContext)
+void SpawnViaNativeJson(const UObject* WorldContext)
 {
-    // 1) 从 FJsonLibraryObject 生成单个圆形雷达围栏
-    const FJsonLibraryObject CircleJson = URVDJsonBlueprintLibrary::BuildExampleJsonLibraryObject(ERVDPrimitiveType::CircleEllipse);
+    // 1) 从标准 JSON 字符串生成单个圆形雷达围栏
+    const FString CircleJson = URVDJsonBlueprintLibrary::GetExampleJsonString(ERVDPrimitiveType::CircleEllipse);
     FGuid CircleId;
     FString Err;
-    URVDJsonBlueprintLibrary::SpawnFromJsonLibraryObject(WorldContext, CircleJson, CircleId, Err);
+    URVDJsonBlueprintLibrary::SpawnFromJsonString(WorldContext, CircleJson, CircleId, Err);
 
     // 2) 原地热更新该圆形的半径与颜色
-    FJsonLibraryObject Patch = FJsonLibraryObject::Parse(TEXT("{\"style\":{\"radiusXCm\":680,\"wallColor\":\"#F97316DD\"}}"));
-    URVDJsonBlueprintLibrary::UpdateItemFromJsonLibraryObject(WorldContext, CircleId, Patch, Err);
+    URVDJsonBlueprintLibrary::UpdateItemFromJsonString(
+        WorldContext,
+        CircleId,
+        TEXT("{\"style\":{\"radiusXCm\":680,\"wallColor\":\"#F97316DD\"}}"),
+        Err);
 
-    // 3) 用 FJsonLibraryList 一次批量生成多个图形
-    const FJsonLibraryList Batch = FJsonLibraryList::Parse(TEXT("[{\"type\":\"poi\",\"location\":[0,0,0],\"title\":\"A点\"},{\"type\":\"circle\",\"center\":[500,0,0],\"radiusCm\":300}]"));
+    // 3) 一次批量生成多个图形（支持 [...] 或 {"items":[...]}）
     TArray<FGuid> Ids;
-    URVDJsonBlueprintLibrary::SpawnBatchFromJsonLibraryList(WorldContext, Batch, Ids, Err);
+    URVDJsonBlueprintLibrary::SpawnBatchFromJsonString(
+        WorldContext,
+        TEXT("[{\"type\":\"poi\",\"location\":[0,0,0],\"title\":\"A点\"},{\"type\":\"circle\",\"center\":[500,0,0],\"radiusCm\":300}]"),
+        Ids,
+        Err);
 }
 ```
-- **蓝图用法**：直接搜索节点 **`从JsonLibrary对象生成矢量几何`**、**`从JsonLibrary数组批量生成矢量几何`**、**`用JsonLibrary对象更新已有图元`**、**`构造图元示例JsonLibrary对象`**，配合项目已有的 `JsonLibrary` 节点（`Parse` / `Set String` / `Set Object`）连线即可。
+- **蓝图用法**：直接搜索节点 **`从JSON字符串生成矢量几何`** / **`从JSON结构体生成矢量几何(可选桥接)`** / **`从JSON数组结构体批量生成矢量几何(可选桥接)`** / **`用JSON结构体热更新已有图元(可选桥接)`**；若宿主项目已安装 `JsonLibrary`，蓝图可直接将 `FJsonLibraryObject` / `FJsonLibraryList` 拖入桥接引脚（无需额外连 `Stringify`），未安装 `JsonLibrary` 的项目依然 100% 零报错编译（更多示例见 [Docs/API与JSON接口示例手册.md](Docs/API与JSON接口示例手册.md)）。
 
 ---
 
@@ -280,4 +288,4 @@ void SpawnViaJsonLibrary(const UObject* WorldContext)
   ```powershell
   & "<UE_5.3_DIR>\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "<ProjectPath>.uproject" -ExecCmds="Automation RunTests RuntimeVectorDrawing; Quit" -unattended -nop4 -nosplash -NullRHI
   ```
-  覆盖：发卡弯无折叠、90°/锐角拐角极坐标连续 UV、圆角与虚线、3D 管道外法线、凹/自交多边形、3D 围墙与顶盖、**圆形/旋转空心椭圆/极坐标雷达 UV/批量顶点光束**、运行时绘制生命周期、**16 套材质 + `DT_RVD_MaterialPresets`（20 行）关键字检索**、**8 套编辑器预设 + 6 套围墙风格**，以及 **`JsonLibrary` 单体生成/批量生成/原地热更新/全量导出**。
+  覆盖：发卡弯无折叠、90°/锐角拐角极坐标连续 UV、圆角与虚线、3D 管道外法线、凹/自交多边形、3D 围墙与顶盖、**圆形/旋转空心椭圆/极坐标雷达 UV/批量顶点光束**、运行时绘制生命周期、**16 套材质 + `DT_RVD_MaterialPresets`（20 行）关键字检索**、**8 套编辑器预设 + 6 套围墙风格**，以及 **原生 JSON 预校验/单体生成/批量生成/原地热更新/C++ 零拷贝/全量导出**。

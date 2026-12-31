@@ -6,13 +6,19 @@
 #include "Dom/JsonValue.h"
 #include "Engine/DataTable.h"
 #include "Engine/Texture2D.h"
+#include "JsonObjectConverter.h"
+#include "JsonObjectWrapper.h"
 #include "Materials/MaterialInterface.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
+#include "Policies/PrettyJsonPrintPolicy.h"
 #include "RVDMaterialPresetLibrary.h"
 #include "RVDPOIActor.h"
 #include "RVDDrawingSubsystem.h"
 #include "RVDVectorShapeActor.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonWriter.h"
+#include "UObject/UnrealType.h"
 
 namespace RVDJsonInternal
 {
@@ -681,41 +687,99 @@ namespace RVDJsonInternal
 		}
 		return true;
 	}
+	static bool ValidateNativeJsonObject(const TSharedPtr<FJsonObject>& RootObj, FString& OutError)
+	{
+		OutError.Reset();
+		if (!RootObj.IsValid())
+		{
+			OutError = TEXT("JSON 对象无效");
+			return false;
+		}
+
+		FString TypeStr;
+		if (!TryGetStringCaseInsensitive(RootObj, TEXT("type"), TypeStr) || TypeStr.TrimStartAndEnd().IsEmpty())
+		{
+			OutError = TEXT("缺少必填字段 \"type\"（支持: poi / ribbon / pipe / polygon / circle / ellipse）");
+			return false;
+		}
+		TypeStr = TypeStr.TrimStartAndEnd();
+
+		if (TypeStr.Equals(TEXT("poi"), ESearchCase::IgnoreCase))
+		{
+			FVector Loc;
+			const bool bOk = ParseVectorFromValue(FindValueCaseInsensitive(RootObj, TEXT("location")), Loc)
+				|| ParseVectorFromValue(FindValueCaseInsensitive(RootObj, TEXT("position")), Loc)
+				|| ParseVectorFromValue(FindValueCaseInsensitive(RootObj, TEXT("center")), Loc);
+			if (!bOk)
+			{
+				OutError = TEXT("POI 缺少有效坐标字段 \"location\" / \"position\"");
+			}
+			return bOk;
+		}
+
+		if (TypeStr.Equals(TEXT("circle"), ESearchCase::IgnoreCase)
+			|| TypeStr.Equals(TEXT("ellipse"), ESearchCase::IgnoreCase)
+			|| TypeStr.Equals(TEXT("circleEllipse"), ESearchCase::IgnoreCase))
+		{
+			FVector Center;
+			const bool bOk = ParseVectorFromValue(FindValueCaseInsensitive(RootObj, TEXT("center")), Center)
+				|| ParseVectorFromValue(FindValueCaseInsensitive(RootObj, TEXT("location")), Center)
+				|| ParseVectorFromValue(FindValueCaseInsensitive(RootObj, TEXT("position")), Center);
+			if (!bOk)
+			{
+				OutError = TEXT("圆形/椭圆缺少有效中心坐标字段 \"center\"");
+			}
+			return bOk;
+		}
+
+		TArray<FVector> Pts;
+		if (TypeStr.Equals(TEXT("ribbon"), ESearchCase::IgnoreCase) || TypeStr.Equals(TEXT("pipe"), ESearchCase::IgnoreCase))
+		{
+			if (!ParsePointsArray(RootObj, TEXT("points"), Pts) || Pts.Num() < 2)
+			{
+				OutError = FString::Printf(TEXT("\"%s\" 至少需要 2 个有效 \"points\" 坐标"), *TypeStr);
+				return false;
+			}
+			return true;
+		}
+
+		if (TypeStr.Equals(TEXT("polygon"), ESearchCase::IgnoreCase))
+		{
+			if (!ParsePointsArray(RootObj, TEXT("points"), Pts) || Pts.Num() < 3)
+			{
+				OutError = TEXT("\"polygon\" 至少需要 3 个有效 \"points\" 边界坐标");
+				return false;
+			}
+			return true;
+		}
+
+		OutError = FString::Printf(TEXT("未知图元类型 \"%s\"（支持: poi / ribbon / pipe / polygon / circle / ellipse）"), *TypeStr);
+		return false;
+	}
 }
 
-bool URVDJsonBlueprintLibrary::SpawnFromJsonLibraryObject(
+bool URVDJsonBlueprintLibrary::SpawnFromJsonObject(
 	const UObject* WorldContextObject,
-	const FJsonLibraryObject& JsonObject,
+	const TSharedPtr<FJsonObject>& RootObj,
 	FGuid& OutItemId,
 	FString& OutError)
 {
-	if (!JsonObject.IsValid())
+	OutItemId.Invalidate();
+	OutError.Reset();
+
+	URVDDrawingSubsystem* DrawSub = URVDDrawingSubsystem::Get(WorldContextObject);
+	if (!IsValid(DrawSub))
 	{
-		OutError = TEXT("传入的 FJsonLibraryObject 无效或为空");
+		OutError = TEXT("无法获取当前世界的 URVDDrawingSubsystem");
 		return false;
 	}
-	return SpawnFromJsonString(WorldContextObject, JsonObject.Stringify(), OutItemId, OutError);
+	return RVDJsonInternal::SpawnFromNativeJsonObject(DrawSub, RootObj, OutItemId, OutError);
 }
 
-int32 URVDJsonBlueprintLibrary::SpawnBatchFromJsonLibraryList(
-	const UObject* WorldContextObject,
-	const FJsonLibraryList& JsonList,
-	TArray<FGuid>& OutItemIds,
-	FString& OutError)
-{
-	OutItemIds.Reset();
-	if (!JsonList.IsValid())
-	{
-		OutError = TEXT("传入的 FJsonLibraryList 无效或为空");
-		return 0;
-	}
-	return SpawnBatchFromJsonString(WorldContextObject, JsonList.Stringify(), OutItemIds, OutError);
-}
-
-bool URVDJsonBlueprintLibrary::UpdateItemFromJsonLibraryObject(
+bool URVDJsonBlueprintLibrary::UpdateItemFromJsonObject(
 	const UObject* WorldContextObject,
 	const FGuid ItemId,
-	const FJsonLibraryObject& JsonObject,
+	const TSharedPtr<FJsonObject>& RootObj,
 	FString& OutError)
 {
 	OutError.Reset();
@@ -731,12 +795,9 @@ bool URVDJsonBlueprintLibrary::UpdateItemFromJsonLibraryObject(
 		OutError = FString::Printf(TEXT("未找到 ID=%s 对应的图元"), *ItemId.ToString());
 		return false;
 	}
-
-	TSharedPtr<FJsonObject> RootObj;
-	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonObject.Stringify());
-	if (!FJsonSerializer::Deserialize(Reader, RootObj) || !RootObj.IsValid())
+	if (!RootObj.IsValid())
 	{
-		OutError = TEXT("无法解析 FJsonLibraryObject 内容");
+		OutError = TEXT("传入的 JSON 对象无效");
 		return false;
 	}
 
@@ -828,50 +889,147 @@ bool URVDJsonBlueprintLibrary::UpdateItemFromJsonLibraryObject(
 	return false;
 }
 
-FJsonLibraryList URVDJsonBlueprintLibrary::ExportDrawnItemsToJsonLibraryList(const UObject* WorldContextObject)
+bool URVDJsonBlueprintLibrary::UpdateItemFromJsonString(
+	const UObject* WorldContextObject,
+	const FGuid ItemId,
+	const FString& JsonString,
+	FString& OutError)
 {
-	FJsonLibraryList ResultList;
-	URVDDrawingSubsystem* DrawSub = URVDDrawingSubsystem::Get(WorldContextObject);
-	if (!IsValid(DrawSub))
+	OutError.Reset();
+	TSharedPtr<FJsonObject> RootObj;
+	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonString);
+	if (!FJsonSerializer::Deserialize(Reader, RootObj) || !RootObj.IsValid())
 	{
-		return ResultList;
+		OutError = TEXT("JSON 字符串语法无效（期望顶层 JSON Object）");
+		return false;
+	}
+	return UpdateItemFromJsonObject(WorldContextObject, ItemId, RootObj, OutError);
+}
+
+FString URVDJsonBlueprintLibrary::ExportDrawnItemsToJsonString(
+	const UObject* WorldContextObject,
+	const bool bPrettyPrint)
+{
+	TArray<TSharedPtr<FJsonValue>> JsonItems;
+
+	if (URVDDrawingSubsystem* DrawSub = URVDDrawingSubsystem::Get(WorldContextObject))
+	{
+		TArray<FRVDDrawnItemRecord> Records;
+		DrawSub->GetAllDrawnItems(Records);
+		JsonItems.Reserve(Records.Num());
+
+		for (const FRVDDrawnItemRecord& Rec : Records)
+		{
+			TSharedRef<FJsonObject> ItemObj = MakeShared<FJsonObject>();
+			ItemObj->SetStringField(TEXT("id"), Rec.ItemId.ToString());
+			ItemObj->SetStringField(TEXT("name"), Rec.DisplayName.ToString());
+
+			const TCHAR* TypeStr = TEXT("ribbon");
+			switch (Rec.PrimitiveType)
+			{
+			case ERVDPrimitiveType::POI:           TypeStr = TEXT("poi"); break;
+			case ERVDPrimitiveType::Pipe:          TypeStr = TEXT("pipe"); break;
+			case ERVDPrimitiveType::Polygon:       TypeStr = TEXT("polygon"); break;
+			case ERVDPrimitiveType::CircleEllipse: TypeStr = TEXT("circle"); break;
+			case ERVDPrimitiveType::Ribbon:
+			default:                               TypeStr = TEXT("ribbon"); break;
+			}
+			ItemObj->SetStringField(TEXT("type"), TypeStr);
+			ItemObj->SetNumberField(TEXT("lengthOrPerimeterCm"), Rec.LengthOrPerimeterCm);
+			ItemObj->SetNumberField(TEXT("areaSquareMeters"), Rec.AreaSquareMeters);
+
+			TArray<TSharedPtr<FJsonValue>> PtsArray;
+			PtsArray.Reserve(Rec.WorldPoints.Num());
+			for (const FVector& P : Rec.WorldPoints)
+			{
+				TSharedRef<FJsonObject> PtObj = MakeShared<FJsonObject>();
+				PtObj->SetNumberField(TEXT("x"), P.X);
+				PtObj->SetNumberField(TEXT("y"), P.Y);
+				PtObj->SetNumberField(TEXT("z"), P.Z);
+				PtsArray.Add(MakeShared<FJsonValueObject>(PtObj));
+			}
+			ItemObj->SetArrayField(TEXT("points"), PtsArray);
+			JsonItems.Add(MakeShared<FJsonValueObject>(ItemObj));
+		}
 	}
 
-	TArray<FRVDDrawnItemRecord> Records;
-	DrawSub->GetAllDrawnItems(Records);
-	for (const FRVDDrawnItemRecord& Rec : Records)
+	FString OutputStr;
+	if (bPrettyPrint)
 	{
-		FJsonLibraryObject ItemObj;
-		ItemObj.SetString(TEXT("id"), Rec.ItemId.ToString());
-		ItemObj.SetString(TEXT("name"), Rec.DisplayName.ToString());
-
-		const TCHAR* TypeStr = TEXT("ribbon");
-		switch (Rec.PrimitiveType)
-		{
-		case ERVDPrimitiveType::POI:           TypeStr = TEXT("poi"); break;
-		case ERVDPrimitiveType::Pipe:          TypeStr = TEXT("pipe"); break;
-		case ERVDPrimitiveType::Polygon:       TypeStr = TEXT("polygon"); break;
-		case ERVDPrimitiveType::CircleEllipse: TypeStr = TEXT("circle"); break;
-		case ERVDPrimitiveType::Ribbon:
-		default:                               TypeStr = TEXT("ribbon"); break;
-		}
-		ItemObj.SetString(TEXT("type"), TypeStr);
-		ItemObj.SetFloat(TEXT("lengthOrPerimeterCm"), Rec.LengthOrPerimeterCm);
-		ItemObj.SetFloat(TEXT("areaSquareMeters"), Rec.AreaSquareMeters);
-
-		FJsonLibraryList PtsList;
-		for (const FVector& P : Rec.WorldPoints)
-		{
-			FJsonLibraryObject PtObj;
-			PtObj.SetNumber(TEXT("x"), P.X);
-			PtObj.SetNumber(TEXT("y"), P.Y);
-			PtObj.SetNumber(TEXT("z"), P.Z);
-			PtsList.AddObject(PtObj);
-		}
-		ItemObj.SetList(TEXT("points"), PtsList);
-		ResultList.AddObject(ItemObj);
+		const TSharedRef<TJsonWriter<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>> Writer =
+			TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&OutputStr);
+		FJsonSerializer::Serialize(JsonItems, Writer);
 	}
-	return ResultList;
+	else
+	{
+		const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+			TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&OutputStr);
+		FJsonSerializer::Serialize(JsonItems, Writer);
+	}
+	return OutputStr;
+}
+
+bool URVDJsonBlueprintLibrary::ValidateJsonString(const FString& JsonString, FString& OutError)
+{
+	OutError.Reset();
+	TSharedPtr<FJsonValue> RootVal;
+	const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonString);
+	if (!FJsonSerializer::Deserialize(Reader, RootVal) || !RootVal.IsValid())
+	{
+		OutError = TEXT("JSON 语法解析失败");
+		return false;
+	}
+
+	if (RootVal->Type == EJson::Object)
+	{
+		const TSharedPtr<FJsonObject> Obj = RootVal->AsObject();
+		if (const TSharedPtr<FJsonValue> ItemsVal = RVDJsonInternal::FindValueCaseInsensitive(Obj, TEXT("items")))
+		{
+			if (ItemsVal->Type == EJson::Array)
+			{
+				const TArray<TSharedPtr<FJsonValue>>& Arr = ItemsVal->AsArray();
+				if (Arr.IsEmpty())
+				{
+					OutError = TEXT("\"items\" 数组不能为空");
+					return false;
+				}
+				for (int32 i = 0; i < Arr.Num(); ++i)
+				{
+					FString ElemErr;
+					if (!Arr[i].IsValid() || Arr[i]->Type != EJson::Object || !RVDJsonInternal::ValidateNativeJsonObject(Arr[i]->AsObject(), ElemErr))
+					{
+						OutError = FString::Printf(TEXT("items[%d]: %s"), i, ElemErr.IsEmpty() ? TEXT("非 JSON Object") : *ElemErr);
+						return false;
+					}
+				}
+				return true;
+			}
+		}
+		return RVDJsonInternal::ValidateNativeJsonObject(Obj, OutError);
+	}
+
+	if (RootVal->Type == EJson::Array)
+	{
+		const TArray<TSharedPtr<FJsonValue>>& Arr = RootVal->AsArray();
+		if (Arr.IsEmpty())
+		{
+			OutError = TEXT("JSON 数组不能为空");
+			return false;
+		}
+		for (int32 i = 0; i < Arr.Num(); ++i)
+		{
+			FString ElemErr;
+			if (!Arr[i].IsValid() || Arr[i]->Type != EJson::Object || !RVDJsonInternal::ValidateNativeJsonObject(Arr[i]->AsObject(), ElemErr))
+			{
+				OutError = FString::Printf(TEXT("[%d]: %s"), i, ElemErr.IsEmpty() ? TEXT("非 JSON Object") : *ElemErr);
+				return false;
+			}
+		}
+		return true;
+	}
+
+	OutError = TEXT("顶层 JSON 须为 Object {...} 或 Array [...]");
+	return false;
 }
 
 bool URVDJsonBlueprintLibrary::SpawnFromJsonString(
@@ -1088,7 +1246,359 @@ FString URVDJsonBlueprintLibrary::GetExampleJsonString(const ERVDPrimitiveType P
 	}
 }
 
-FJsonLibraryObject URVDJsonBlueprintLibrary::BuildExampleJsonLibraryObject(const ERVDPrimitiveType PrimitiveType)
+FString URVDJsonBlueprintLibrary::GetBatchExampleJsonString()
 {
-	return FJsonLibraryObject::Parse(GetExampleJsonString(PrimitiveType));
+	return FString::Printf(
+		TEXT("[\n%s,\n%s,\n%s,\n%s,\n%s\n]"),
+		*GetExampleJsonString(ERVDPrimitiveType::Ribbon),
+		*GetExampleJsonString(ERVDPrimitiveType::Pipe),
+		*GetExampleJsonString(ERVDPrimitiveType::Polygon),
+		*GetExampleJsonString(ERVDPrimitiveType::CircleEllipse),
+		*GetExampleJsonString(ERVDPrimitiveType::POI));
+}
+
+// ==================== 零依赖可选结构体自动桥接实现 ====================
+
+namespace RVDJsonBridgeInternal
+{
+	/**
+	 * 若宿主项目加载了第三方 JsonLibrary 插件，通过 UE 反射调用 UJsonLibraryHelpers::Json*_Stringify；
+	 * 全程不引入任何 JsonLibrary 头文件或模块链接依赖，确保无 JsonLibrary 的项目 100% 干净编译。
+	 */
+	static bool TryStringifyViaJsonLibraryReflection(
+		const UScriptStruct* StructDef,
+		const void* StructPtr,
+		FString& OutJsonString,
+		FString& OutError)
+	{
+		if (!StructDef || !StructPtr)
+		{
+			return false;
+		}
+
+		const FName StructName = StructDef->GetFName();
+		FName HelperFuncName = NAME_None;
+		if (StructName == TEXT("JsonLibraryObject"))
+		{
+			HelperFuncName = TEXT("JsonObject_Stringify");
+		}
+		else if (StructName == TEXT("JsonLibraryList"))
+		{
+			HelperFuncName = TEXT("JsonList_Stringify");
+		}
+		else if (StructName == TEXT("JsonLibraryValue"))
+		{
+			HelperFuncName = TEXT("JsonValue_Stringify");
+		}
+		else
+		{
+			return false;
+		}
+
+		UClass* HelpersClass = FindObject<UClass>(nullptr, TEXT("/Script/JsonLibrary.JsonLibraryHelpers"));
+		if (!HelpersClass)
+		{
+			OutError = TEXT("检测到 JsonLibrary 结构体，但未找到 /Script/JsonLibrary.JsonLibraryHelpers 反射类");
+			return false;
+		}
+
+		UFunction* StringifyFn = HelpersClass->FindFunctionByName(HelperFuncName);
+		if (!StringifyFn || StringifyFn->ParmsSize <= 0)
+		{
+			OutError = FString::Printf(TEXT("未在 UJsonLibraryHelpers 找到反射函数 %s"), *HelperFuncName.ToString());
+			return false;
+		}
+
+		FStructProperty* TargetParamProp = nullptr;
+		FStrProperty* ReturnStrProp = CastField<FStrProperty>(StringifyFn->GetReturnProperty());
+		for (TFieldIterator<FProperty> PropIt(StringifyFn); PropIt; ++PropIt)
+		{
+			FProperty* Prop = *PropIt;
+			if (!Prop->HasAnyPropertyFlags(CPF_ReturnParm))
+			{
+				if (FStructProperty* SP = CastField<FStructProperty>(Prop))
+				{
+					if (SP->Struct == StructDef)
+					{
+						TargetParamProp = SP;
+						break;
+					}
+				}
+			}
+		}
+
+		if (!TargetParamProp || !ReturnStrProp)
+		{
+			OutError = FString::Printf(TEXT("JsonLibraryHelpers::%s 反射签名不匹配"), *HelperFuncName.ToString());
+			return false;
+		}
+
+		// 安全对齐分配并构造/销毁全部参数，确保 TSharedPtr 引用计数与 FString 堆内存零泄漏
+		TArray<uint8> ParmsBuf;
+		ParmsBuf.AddZeroed(StringifyFn->ParmsSize);
+		for (TFieldIterator<FProperty> PropIt(StringifyFn); PropIt; ++PropIt)
+		{
+			(*PropIt)->InitializeValue_InContainer(ParmsBuf.GetData());
+		}
+
+		TargetParamProp->CopyCompleteValue_InContainer(ParmsBuf.GetData(), StructPtr);
+		HelpersClass->GetDefaultObject()->ProcessEvent(StringifyFn, ParmsBuf.GetData());
+		OutJsonString = ReturnStrProp->GetPropertyValue_InContainer(ParmsBuf.GetData());
+
+		for (TFieldIterator<FProperty> PropIt(StringifyFn); PropIt; ++PropIt)
+		{
+			(*PropIt)->DestroyValue_InContainer(ParmsBuf.GetData());
+		}
+
+		if (OutJsonString.TrimStartAndEnd().IsEmpty())
+		{
+			OutError = TEXT("传入的 JsonLibrary 对象/数组为空或无效");
+			return false;
+		}
+		return true;
+	}
+}
+
+bool URVDJsonBlueprintLibrary::ExtractJsonStringFromUStruct(
+	const UScriptStruct* StructDef,
+	const void* StructPtr,
+	FString& OutJsonString,
+	FString& OutError)
+{
+	OutJsonString.Reset();
+	OutError.Reset();
+
+	if (!StructDef || !StructPtr)
+	{
+		OutError = TEXT("传入的结构体引脚为空或非有效 USTRUCT");
+		return false;
+	}
+
+	// 1. 优先识别 UE 5.3 原生 FJsonObjectWrapper（JsonUtilities / JsonBlueprintUtilities）
+	if (StructDef == FJsonObjectWrapper::StaticStruct())
+	{
+		const FJsonObjectWrapper* Wrapper = static_cast<const FJsonObjectWrapper*>(StructPtr);
+		if (Wrapper->JsonObject.IsValid())
+		{
+			if (Wrapper->JsonObjectToString(OutJsonString) && !OutJsonString.IsEmpty())
+			{
+				return true;
+			}
+		}
+		if (!Wrapper->JsonString.TrimStartAndEnd().IsEmpty())
+		{
+			OutJsonString = Wrapper->JsonString;
+			return true;
+		}
+		OutError = TEXT("传入的 FJsonObjectWrapper 内容为空");
+		return false;
+	}
+
+	// 2. 自动探测第三方 JsonLibrary（FJsonLibraryObject / FJsonLibraryList / FJsonLibraryValue）
+	const FName StructName = StructDef->GetFName();
+	if (StructName == TEXT("JsonLibraryObject")
+		|| StructName == TEXT("JsonLibraryList")
+		|| StructName == TEXT("JsonLibraryValue"))
+	{
+		return RVDJsonBridgeInternal::TryStringifyViaJsonLibraryReflection(StructDef, StructPtr, OutJsonString, OutError);
+	}
+
+	// 3. 通用兜底：任意 UE USTRUCT 均可通过引擎内置 FJsonObjectConverter 自动序列化为标准 JSON
+	if (FJsonObjectConverter::UStructToJsonObjectString(StructDef, StructPtr, OutJsonString, 0, 0) && !OutJsonString.IsEmpty())
+	{
+		return true;
+	}
+
+	OutError = FString::Printf(TEXT("无法将结构体 %s 转换为 JSON 字符串"), *StructDef->GetName());
+	return false;
+}
+
+bool URVDJsonBlueprintLibrary::SpawnFromUStruct(
+	const UObject* WorldContextObject,
+	const UScriptStruct* StructDef,
+	const void* StructPtr,
+	FGuid& OutItemId,
+	FString& OutError)
+{
+	OutItemId.Invalidate();
+	OutError.Reset();
+
+	// 对 UE 原生 FJsonObjectWrapper 走零拷贝快路径
+	if (StructDef == FJsonObjectWrapper::StaticStruct() && StructPtr != nullptr)
+	{
+		const FJsonObjectWrapper* Wrapper = static_cast<const FJsonObjectWrapper*>(StructPtr);
+		if (Wrapper->JsonObject.IsValid())
+		{
+			return SpawnFromJsonObject(WorldContextObject, Wrapper->JsonObject, OutItemId, OutError);
+		}
+	}
+
+	FString JsonStr;
+	if (!ExtractJsonStringFromUStruct(StructDef, StructPtr, JsonStr, OutError))
+	{
+		return false;
+	}
+	return SpawnFromJsonString(WorldContextObject, JsonStr, OutItemId, OutError);
+}
+
+int32 URVDJsonBlueprintLibrary::SpawnBatchFromUStruct(
+	const UObject* WorldContextObject,
+	const UScriptStruct* StructDef,
+	const void* StructPtr,
+	TArray<FGuid>& OutItemIds,
+	FString& OutError)
+{
+	OutItemIds.Reset();
+	OutError.Reset();
+
+	FString JsonStr;
+	if (!ExtractJsonStringFromUStruct(StructDef, StructPtr, JsonStr, OutError))
+	{
+		return 0;
+	}
+	return SpawnBatchFromJsonString(WorldContextObject, JsonStr, OutItemIds, OutError);
+}
+
+bool URVDJsonBlueprintLibrary::UpdateItemFromUStruct(
+	const UObject* WorldContextObject,
+	const FGuid ItemId,
+	const UScriptStruct* StructDef,
+	const void* StructPtr,
+	FString& OutError)
+{
+	OutError.Reset();
+
+	// 对 UE 原生 FJsonObjectWrapper 走零拷贝快路径
+	if (StructDef == FJsonObjectWrapper::StaticStruct() && StructPtr != nullptr)
+	{
+		const FJsonObjectWrapper* Wrapper = static_cast<const FJsonObjectWrapper*>(StructPtr);
+		if (Wrapper->JsonObject.IsValid())
+		{
+			return UpdateItemFromJsonObject(WorldContextObject, ItemId, Wrapper->JsonObject, OutError);
+		}
+	}
+
+	FString JsonStr;
+	if (!ExtractJsonStringFromUStruct(StructDef, StructPtr, JsonStr, OutError))
+	{
+		return false;
+	}
+	return UpdateItemFromJsonString(WorldContextObject, ItemId, JsonStr, OutError);
+}
+
+bool URVDJsonBlueprintLibrary::SpawnFromJsonStruct(const UObject*, const int32&, FGuid&, FString&)
+{
+	checkNoEntry();
+	return false;
+}
+
+int32 URVDJsonBlueprintLibrary::SpawnBatchFromJsonStruct(const UObject*, const int32&, TArray<FGuid>&, FString&)
+{
+	checkNoEntry();
+	return 0;
+}
+
+bool URVDJsonBlueprintLibrary::UpdateItemFromJsonStruct(const UObject*, FGuid, const int32&, FString&)
+{
+	checkNoEntry();
+	return false;
+}
+
+bool URVDJsonBlueprintLibrary::ExtractJsonStringFromStruct(const int32&, FString&, FString&)
+{
+	checkNoEntry();
+	return false;
+}
+
+DEFINE_FUNCTION(URVDJsonBlueprintLibrary::execSpawnFromJsonStruct)
+{
+	P_GET_OBJECT(UObject, WorldContextObject);
+
+	Stack.MostRecentPropertyAddress = nullptr;
+	Stack.MostRecentProperty = nullptr;
+	Stack.StepCompiledIn<FStructProperty>(nullptr);
+	const FStructProperty* StructProp = CastField<FStructProperty>(Stack.MostRecentProperty);
+	const void* StructPtr = Stack.MostRecentPropertyAddress;
+
+	P_GET_STRUCT_REF(FGuid, OutItemId);
+	P_GET_PROPERTY_REF(FStrProperty, OutError);
+	P_FINISH;
+
+	P_NATIVE_BEGIN;
+	*(bool*)RESULT_PARAM = SpawnFromUStruct(
+		WorldContextObject,
+		StructProp ? StructProp->Struct : nullptr,
+		StructPtr,
+		OutItemId,
+		OutError);
+	P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(URVDJsonBlueprintLibrary::execSpawnBatchFromJsonStruct)
+{
+	P_GET_OBJECT(UObject, WorldContextObject);
+
+	Stack.MostRecentPropertyAddress = nullptr;
+	Stack.MostRecentProperty = nullptr;
+	Stack.StepCompiledIn<FStructProperty>(nullptr);
+	const FStructProperty* StructProp = CastField<FStructProperty>(Stack.MostRecentProperty);
+	const void* StructPtr = Stack.MostRecentPropertyAddress;
+
+	P_GET_TARRAY_REF(FGuid, OutItemIds);
+	P_GET_PROPERTY_REF(FStrProperty, OutError);
+	P_FINISH;
+
+	P_NATIVE_BEGIN;
+	*(int32*)RESULT_PARAM = SpawnBatchFromUStruct(
+		WorldContextObject,
+		StructProp ? StructProp->Struct : nullptr,
+		StructPtr,
+		OutItemIds,
+		OutError);
+	P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(URVDJsonBlueprintLibrary::execUpdateItemFromJsonStruct)
+{
+	P_GET_OBJECT(UObject, WorldContextObject);
+	P_GET_STRUCT(FGuid, ItemId);
+
+	Stack.MostRecentPropertyAddress = nullptr;
+	Stack.MostRecentProperty = nullptr;
+	Stack.StepCompiledIn<FStructProperty>(nullptr);
+	const FStructProperty* StructProp = CastField<FStructProperty>(Stack.MostRecentProperty);
+	const void* StructPtr = Stack.MostRecentPropertyAddress;
+
+	P_GET_PROPERTY_REF(FStrProperty, OutError);
+	P_FINISH;
+
+	P_NATIVE_BEGIN;
+	*(bool*)RESULT_PARAM = UpdateItemFromUStruct(
+		WorldContextObject,
+		ItemId,
+		StructProp ? StructProp->Struct : nullptr,
+		StructPtr,
+		OutError);
+	P_NATIVE_END;
+}
+
+DEFINE_FUNCTION(URVDJsonBlueprintLibrary::execExtractJsonStringFromStruct)
+{
+	Stack.MostRecentPropertyAddress = nullptr;
+	Stack.MostRecentProperty = nullptr;
+	Stack.StepCompiledIn<FStructProperty>(nullptr);
+	const FStructProperty* StructProp = CastField<FStructProperty>(Stack.MostRecentProperty);
+	const void* StructPtr = Stack.MostRecentPropertyAddress;
+
+	P_GET_PROPERTY_REF(FStrProperty, OutJsonString);
+	P_GET_PROPERTY_REF(FStrProperty, OutError);
+	P_FINISH;
+
+	P_NATIVE_BEGIN;
+	*(bool*)RESULT_PARAM = ExtractJsonStringFromUStruct(
+		StructProp ? StructProp->Struct : nullptr,
+		StructPtr,
+		OutJsonString,
+		OutError);
+	P_NATIVE_END;
 }

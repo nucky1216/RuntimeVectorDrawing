@@ -169,7 +169,7 @@ void SRVDPreviewStudioPanel::Construct(const FArguments& InArgs)
 					[
 						MakeToolButton(
 							LOCTEXT("BtnCopyJson", "复制JSON示例"),
-							LOCTEXT("TipCopyJson", "按当前调试图元类型复制标准 JsonLibrary 生成示例到剪贴板"),
+							LOCTEXT("TipCopyJson", "按当前调试图元类型复制标准 JSON 生成示例到剪贴板"),
 							FOnClicked::CreateSP(this, &SRVDPreviewStudioPanel::OnCopyExampleJsonClicked))
 					]
 					+ SWrapBox::Slot()
@@ -820,7 +820,7 @@ FReply SRVDPreviewStudioPanel::OnCopyExampleJsonClicked()
 
 	const FString ExampleJson = URVDJsonBlueprintLibrary::GetExampleJsonString(TargetType);
 	FPlatformApplicationMisc::ClipboardCopy(*ExampleJson);
-	SetStatusFeedback(FString::Printf(TEXT("已复制当前图元类型的标准 JSON 生成示例（%d 字符）到剪贴板，可直接传入 SpawnFromJsonLibraryObject / SpawnFromJsonString。"), ExampleJson.Len()));
+	SetStatusFeedback(FString::Printf(TEXT("已复制当前图元类型的标准 JSON 生成示例（%d 字符）到剪贴板，可直接传入 SpawnFromJsonString。"), ExampleJson.Len()));
 	return FReply::Handled();
 }
 

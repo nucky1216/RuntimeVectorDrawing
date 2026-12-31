@@ -17,7 +17,7 @@ public class RuntimeVectorDrawing : ModuleRules
 				"UMG",
 				"ProceduralMeshComponent",
 				"Json",
-				"JsonLibrary"
+				"JsonUtilities"
 			}
 		);
 
